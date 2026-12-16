@@ -22,6 +22,7 @@
 | 3 | Audio spike: Process Loopback validation | **No-go for boost isolation** (ADR-010); spike archived on branch |
 | 4 | Audio boost 101–200% (VB-Audio Cable primary) | Boost pipeline proven via cable route (tone stats, panic restart/stop) |
 | 5 | Process Loopback isolation gate | **Conditional pass** (steady-state clean; engagement transient + dedicated listening still required) — ADR-013 |
+| 5b | Process Loopback integration (duck-and-compensate) | Real-content listening pass to 200%; VB-Cable fallback retained (ADR-014) |
 | 6 | HDR / multi-monitor overlay fallback (Tier 2) | Dimming works with HDR on / gamma locked |
 | 7 | Tray icon + fading OSD HUD | Mouse-usable tray UI; visual 100%→200% warning state |
 | 8 | Hardening + v0.1.0 release | Device-change/sleep-wake handled; signed-off test matrix; GitHub Release `.exe` |
@@ -113,6 +114,19 @@
 - [x] **Listening gate (amended by ADR-013):** initial "echo audible" verdict was clarified as the *startup* double-onset (tone started before ducking engaged). Two confirmatory delayed-duck runs: steady window = **one clean tone** (owner), with a short crunch at the engagement transition (mid-packet duck + instant ×100 compensation — mitigable by duck-before-start + gain ramp). Owner overall: unsure (speakers suspected). Verdict: **CONDITIONAL PASS** — steady-state isolation proven; shipping blocked on engagement-transient fix + dedicated real-content listening in a 5b integration sprint.
 
 **DoD:** gate ADR-012 recorded, then amended by ADR-013 ✅; both spike branches archived ✅; Process Loopback stays deferred until 5b passes its listening acceptance; VB-Cable remains the supported boost route meantime. No boost code landed on hope.
+
+## Sprint 5b — Process Loopback integration ✅
+
+**Goal:** Ship duck-and-compensate as `routing_mode = "process_loopback"` under ADR-013's conditions, gated on real-content listening.
+
+**In scope**
+- [x] Worker loopback pipeline: duck-before-start (30 ms volume ramps), handler-based activation, float32 capture/render, exponential compensation ramp (~100 ms), periodic re-duck of new sessions (record-once tracking), exact restore after stop.
+- [x] `process_loopback` ungated (0–200%); `vb_cable` remains default + fallback.
+- [x] Real-content acceptance (owner physical keypresses; synthetic keys stopped reaching hotkeys mid-sprint): engage blip only at 100→105, steady clean to 200% (8.4M frames, dropped=0), panic ×2 clean, exit-while-boosting clean (ADR-014).
+
+**Known limitations:** engagement pause/crunch at 100→105 (activation latency; future polish = pre-activated pipeline at 100%); non-default-endpoint sessions not ducked; mid-run apps unducked ≤1 s until re-duck.
+
+**DoD:** listening pass ✅; fallback retained ✅.
 
 ## Sprint 6 — HDR / multi-monitor overlay fallback (Tier 2)
 

@@ -1,6 +1,7 @@
 //! DimmerSound — portable Windows sub-zero dimmer + 200% volume booster.
 //!
-//! Sprint 4: gamma dimmer + native volume + VB-Cable boost to 200%
+//! Sprint 5b: gamma dimmer + native volume + boost to 200% (VB-Cable or
+//! process-loopback duck-and-compensate routing, ADR-013)
 //! (`audio_boost` worker), persistent `config.toml`, single-instance
 //! mutex. See `docs/sprint-roadmap.md` and ADR-010.
 //!
@@ -16,7 +17,7 @@ mod dimmer;
 use std::path::Path;
 use std::sync::Arc;
 
-use audio_boost::SharedAudioState;
+use audio_boost::{BoostMode, SharedAudioState};
 use config::{Config, HotkeyBindings, RoutingMode};
 use dimmer::{GammaDimmer, BRIGHTNESS_STEP_PCT};
 use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
@@ -297,16 +298,14 @@ fn main() {
         apply_brightness(&mut dimmer, cfg.brightness_pct);
         cfg.brightness_pct = dimmer.current_pct();
     }
-    // Routing gate (ADR-010): only vb_cable can exceed 100% in Sprint 4.
-    let boost_enabled = cfg.routing_mode == RoutingMode::VbCable;
-    if !boost_enabled && cfg.volume_pct > audio::MAX_NATIVE_VOLUME_PCT {
-        println!(
-            "warning: routing_mode={} is deferred (ADR-010); volume capped at 100% \
-             (set routing_mode = \"vb_cable\" for 101-200% boost)",
-            cfg.routing_mode.as_str()
-        );
-        cfg.volume_pct = audio::MAX_NATIVE_VOLUME_PCT;
-    }
+    // Both routing modes exceed 100% in Sprint 5b (ADR-013 conditional
+    // pass; VB-Cable remains the fallback route if loopback listening
+    // acceptance in this sprint's driven test fails).
+    let boost_mode = match cfg.routing_mode {
+        RoutingMode::VbCable => BoostMode::VbCable,
+        RoutingMode::ProcessLoopback => BoostMode::ProcessLoopback,
+    };
+    let boost_enabled = true;
 
     // Shared boost state + persisted volume application. Above 100% the
     // endpoint is pinned at 100% and the worker engages the pipeline;
@@ -318,7 +317,7 @@ fn main() {
         match audio::set_native_endpoint_volume(1.0) {
             Ok(()) => {
                 println!(
-                    "volume: {}% (boost x{:.2}, VB-Cable routing, endpoint pinned 100%)",
+                    "volume: {}% (boost x{:.2}, endpoint pinned 100%)",
                     cfg.volume_pct,
                     audio::boost_gain(cfg.volume_pct)
                 );
@@ -335,14 +334,11 @@ fn main() {
     audio_state.set_target_volume_pct(target_volume_pct);
     cfg.volume_pct = target_volume_pct;
 
-    let worker_handle = if boost_enabled {
-        Some(audio_boost::spawn_boost_worker(
-            Arc::clone(&audio_state),
-            cfg.output_device.clone(),
-        ))
-    } else {
-        None
-    };
+    let worker_handle = Some(audio_boost::spawn_boost_worker(
+        Arc::clone(&audio_state),
+        cfg.output_device.clone(),
+        boost_mode,
+    ));
 
     let hotkeys_ok = register_hotkeys(&cfg.hotkeys);
     if !hotkeys_ok {

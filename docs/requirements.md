@@ -13,7 +13,7 @@ Source of truth for *what* the product must do. Technical *how* lives in
 | FR-4 | Volume 0%–100% delegated to native endpoint (`IAudioEndpointVolume`), 0% idle CPU | 2 |
 | FR-5 | Volume 101%–200% via software PCM gain (1.01–2.00×) + soft limiter, hardware pinned at 100% | 4 |
 | FR-6 | Primary audio routing: VB-Audio Cable capture → physical device render (boost isolation by routing; swapped ahead of Process Loopback by ADR-010) | 4 |
-| FR-7 | Process Loopback routing (zero external drivers): **conditionally proven, deferred pending 5b** — Sprint 3 mute/volume kills tap (ADR-010); Sprint 5 duck-and-compensate steady-state clean on measurement + two listening runs (ADR-013 conditional pass; engagement crunch + dedicated real-content listening still required in 5b). VB-Cable (FR-6) is the supported boost route until 5b passes | 5b (future) |
+| FR-7 | Process Loopback routing (zero external drivers): implemented Sprint 5b (duck-and-compensate). Real-content listening pass to 200% (engagement blip at 100→105 noted); opt-in via `routing_mode`, VB-Cable (FR-6, default) retained as fallback (ADR-014) | 5b ✅ |
 | FR-8 | Dimming still works when gamma is locked (HDR/ACM) or driver-floored (<0.50×, ADR-007): click-through layered overlay. Re-evaluate scope at Sprint 6 planning | 6 |
 | FR-9 | Settings persist in `config.toml` (brightness, volume, routing mode, hotkeys) | 2 |
 | FR-10 | Single instance: second launch does not spawn a competing controller | 2 |

@@ -26,12 +26,11 @@ pub const MODIFIER_CONTROL: u32 = 0x0002;
 pub const MODIFIER_SHIFT: u32 = 0x0004;
 pub const MODIFIER_WIN: u32 = 0x0008;
 
-/// Audio routing mode. Sprint 4 implements `VbCable`; `ProcessLoopback`
-/// is deferred behind an isolation spike (ADR-010) and currently caps
-/// volume at 100% with a startup warning.
+/// Audio routing mode. `VbCable` (Sprint 4) and `ProcessLoopback`
+/// duck-and-compensate (Sprint 5b, ADR-013/014) both exceed 100%.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RoutingMode {
-    /// Zero-driver process loopback (deferred, ADR-010).
+    /// Zero-driver process loopback, duck-and-compensate (Sprint 5b).
     ProcessLoopback,
     /// VB-Audio Virtual Cable bridge (primary boost route, Sprint 4).
     #[default]

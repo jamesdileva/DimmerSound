@@ -7,7 +7,7 @@ A single portable Windows `.exe` that brings two Linux-style features to Windows
 
 Portable single `.exe` for DimmerSound itself (no installer, no admin). The 101–200% boost route additionally needs VB-Audio Virtual Cable, installed separately by you — it is **not bundled** (proprietary signed driver, own licence; see ADR-011).
 
-> **Status: Sprint 5 complete (amended).** Dimming, native volume, config, and VB-Cable boost to 200% shipped (Sprints 1–4); Process Loopback duck-and-compensate isolation is a conditional pass — steady-state clean, engagement transient + dedicated listening still required before it can ship (ADR-013), VB-Cable remains the supported boost route meanwhile. Next: Sprint 6 planning decides 5b integration vs HDR overlay order. Plan: [`docs/sprint-roadmap.md`](docs/sprint-roadmap.md). Original design/blueprint: [`architecture.md`](architecture.md).
+> **Status: Sprint 5b complete.** Dimming, native volume, config, VB-Cable boost to 200% (Sprints 1–4), and process-loopback boost (duck-and-compensate, real-content listening passed to 200%, ADR-014) shipped. Next: Sprint 6 (HDR overlay). Plan: [`docs/sprint-roadmap.md`](docs/sprint-roadmap.md). Original design/blueprint: [`architecture.md`](architecture.md).
 
 ## Planned usage (once built)
 
@@ -20,7 +20,7 @@ Portable single `.exe` for DimmerSound itself (no installer, no admin). The 101�
 ## Audio routing modes
 
 - **VB-Audio Cable (primary boost route):** DimmerSound loopback-captures the `CABLE Input` endpoint, boosts it, and renders to your physical speakers/headphones. Isolation is by routing — originals never reach the physical device.
-- **Process Loopback (deferred pending 5b):** Sprint 3 proved capture/render/self-exclusion (muting kills the tap, ADR-010); Sprint 5 duck-and-compensate (duck others to ~1%, restore ÷F in gain) is steady-state clean by measurement and listening, but needs engagement-transient fixes + a dedicated real-content listening pass before it can ship (ADR-013). VB-Cable above is the supported route until then.
+- **Process Loopback (zero-driver, opt-in):** set `routing_mode = "process_loopback"` in `config.toml` — no VB-Cable needed (Windows 10 21H1+/11). DimmerSound captures all system audio except itself, ducks other apps to ~1% while boosting (restored afterwards), and compensates the gain digitally. Passed real-content listening to 200% (brief pause/crunch possible at the 100→105% engagement moment). If it ever echoes on your setup, switch back to `vb_cable`.
 
 ### VB-Cable setup (for >100% boost)
 
@@ -32,7 +32,7 @@ Portable single `.exe` for DimmerSound itself (no installer, no admin). The 101�
 ## Requirements
 
 - Windows 10 2004+ or Windows 11 (64-bit)
-- For 101–200% boost: VB-Audio Virtual Cable installed separately (not bundled). Dimming and 0–100% volume need nothing extra.
+- For 101–200% boost: either VB-Audio Virtual Cable installed separately (not bundled, default route) or `routing_mode = "process_loopback"` (no driver needed, Windows 10 21H1+/11). Dimming and 0–100% volume need nothing extra.
 
 ## Build from source
 

@@ -57,12 +57,11 @@ pub fn boost_gain(pct: u32) -> f32 {
 /// Soft-clipping limiter for one sample: `tanh(sample * gain)`.
 /// Output magnitude is always `< 1.0` for finite input, so boosted peaks
 /// compress smoothly instead of clipping. Non-finite gain falls back to 1.0.
+/// No upper clamp on gain: the process-loopback duck-compensation path
+/// legitimately uses effective gains up to 200 (desired ÷ duck factor),
+/// and `tanh` bounds the output regardless.
 pub fn apply_limiter(sample: f32, gain: f32) -> f32 {
-    let gain = if gain.is_finite() {
-        gain.clamp(0.0, 2.0)
-    } else {
-        1.0
-    };
+    let gain = if gain.is_finite() { gain.max(0.0) } else { 1.0 };
     (sample * gain).tanh()
 }
 
@@ -185,6 +184,10 @@ mod tests {
         assert!((apply_limiter(0.01, 2.0) - 0.02).abs() < 0.001);
         // Non-finite gain falls back to unity instead of poisoning output.
         assert!((apply_limiter(0.5, f32::NAN) - 0.5f32.tanh()).abs() < 1e-6);
+        // Compensation gains >2 (loopback duck path) still bound via tanh.
+        assert!(apply_limiter(0.003, 150.0).abs() < 1.0);
+        assert!((apply_limiter(0.003, 150.0) - 0.45f32.tanh()).abs() < 1e-6);
+        assert_eq!(apply_limiter(0.5, -1.0), 0.0, "negative gain clamps to 0");
     }
 
     #[test]
