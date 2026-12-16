@@ -115,4 +115,14 @@ Newest at the bottom. Include: date, sprint, scope delivered, how verified, comm
 - **Release:** tag `v0.1.0` on `597f74038d0567489062e0885453f0409a2ff862`; GitHub Release https://github.com/jamesdileva/DimmerSound/releases/tag/v0.1.0 with `DimmerSound.exe` (355,328 B, SHA-256 `D53005BAACF9B4F879F77DFFC556A3DE9CE3F95B520388746CBA1C88E0DD41C0` in notes). Asset verified by downloading to a fresh temp folder: hash matches, `--version` runs (exit 0, log line written).
 - **Commit:** `597f74038d0567489062e0885453f0409a2ff862` — `feat(sprint-8): hardening (follow-default rebind, log rotation, stale overlay cleanup) for v0.1.0`
 - **Next:** Post-v0.1.0 — deferred test-plan rows (HDR-on, multi-monitor, sleep/wake, sample-rate rig, under-load, read-only-dir, second machine), then v0.2 planning from real-world use.
+
+---
+
+## Sprint 8.1 — Start-on-startup setting (v0.1.1)
+- **Date:** 2026-12-15
+- **Scope:** `start_on_startup` config key (default off) reconciled into `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` at every startup (self-heals moved exe paths, deletes value when off); tray-menu toggle with checkmark (live-applies registry + persists config, reverts on registry failure). New `src/autostart.rs` over `Win32_System_Registry`; version bumped to 0.1.1.
+- **Verified:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (31 passed), `cargo build --release`. Owner tray toggles: on → registry `DimmerSound = "C:\Users\j\Projects\DimmerSound\target\release\DimmerSound.exe"` + config `true` + log line; off → value deleted + config `false`; on again (owner's preferred final state, left enabled). Clean exit via Ctrl+Alt+Q (`gamma restored on exit: true`). Actual sign-in launch after reboot not exercised (standard Run-key mechanism, value verified; ADR-018).
+- **Release:** tag `v0.1.1` on `911b3478d4c73f1a290bb348346e1d4e44b063f0`; https://github.com/jamesdileva/DimmerSound/releases/tag/v0.1.1 — asset 359,424 B, SHA-256 `7BCB0ECC7AF84C35864837BFE30168889B3BA02D9E55286CF7C63F086C6DDA71`; verified by fresh-folder download (hash match, `--version` exit 0 with log line `DimmerSound 0.1.1`).
+- **Commit:** `911b3478d4c73f1a290bb348346e1d4e44b063f0` — `feat(sprint-8.1): start-on-startup setting via HKCU Run key (config + tray toggle)`
+- **Next:** Real-world use + deferred test-plan rows as they become testable; v0.2 planning from owner feedback.
 - **CI fix (same day):** first Sprint 7 CI runs failed at the smoke step — pwsh doesn't set `$LASTEXITCODE` for GUI-subsystem exes launched with `&` (null ≠ 0 threw). Fixed by `Start-Process -Wait -PassThru` + exit-code check (verified locally: exit 0, log line present). Commit `2b2de2f12a2de626a727ef78a00ce4d088839ce3` — `fix(sprint-7): CI smoke uses Start-Process -Wait for windowed exe exit code`; CI green thereafter.
