@@ -43,12 +43,15 @@ jobs:
       - name: Build release exe
         run: cargo build --release
 
-      - name: Smoke test --version
+      - name: Smoke test --version (log-file based; windowed subsystem has no console)
         shell: pwsh
         run: |
-          $out = & .\target\release\DimmerSound.exe --version
-          Write-Host $out
-          if ($out -notlike 'DimmerSound*') { throw "Unexpected --version output: $out" }
+          Remove-Item .\target\release\dimmersound.log -ErrorAction SilentlyContinue
+          & .\target\release\DimmerSound.exe --version
+          if ($LASTEXITCODE -ne 0) { throw "DimmerSound.exe --version exited $LASTEXITCODE" }
+          $log = Get-Content .\target\release\dimmersound.log -Raw
+          Write-Host $log
+          if ($log -notmatch 'DimmerSound') { throw 'Version line not found in dimmersound.log' }
           Get-Item .\target\release\DimmerSound.exe | Select-Object Name, Length
 
       - name: Upload exe artefact

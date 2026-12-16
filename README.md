@@ -7,15 +7,19 @@ A single portable Windows `.exe` that brings two Linux-style features to Windows
 
 Portable single `.exe` for DimmerSound itself (no installer, no admin). The 101–200% boost route additionally needs VB-Audio Virtual Cable, installed separately by you — it is **not bundled** (proprietary signed driver, own licence; see ADR-011).
 
-> **Status: Sprint 6 complete.** Dimming to the full 15–100% range (gamma + click-through overlay below driver/HDR gamma floors), native volume, config, and boost to 200% via VB-Cable or process-loopback (Sprints 1–5b). Next: Sprint 7 (tray + OSD). Plan: [`docs/sprint-roadmap.md`](docs/sprint-roadmap.md). Original design/blueprint: [`architecture.md`](architecture.md).
+> **Status: Sprint 7 complete.** Full dimming range (gamma + overlay), native/boost volume (VB-Cable or process-loopback), tray icon + OSD HUD, windowed subsystem with `dimmersound.log` diagnostics (Sprints 1–7). Next: Sprint 8 (hardening + v0.1.0 release). Plan: [`docs/sprint-roadmap.md`](docs/sprint-roadmap.md). Original design/blueprint: [`architecture.md`](architecture.md).
 
-## Planned usage (once built)
+## Usage
 
-| Action | Keys |
+| Action | Keys / tray |
 |---|---|
-| Brightness down / up | `Alt` + `↓` / `↑` |
-| Volume down / up (to 200%) | `Ctrl+Alt` + `↓` / `↑` |
-| Emergency reset (100% brightness, ≤100% volume) | `Ctrl+Alt` + `Home` |
+| Brightness down / up | `Alt` + `↓` / `↑`, or tray menu |
+| Volume down / up (to 200%) | `Ctrl+Alt` + `↓` / `↑`, or tray menu |
+| Emergency reset (100% brightness, ≤100% volume) | `Ctrl+Alt` + `Home`, or tray menu |
+| Exit cleanly | `Ctrl+Alt` + `Q`, or tray menu → Exit |
+| Status OSD | Double-click tray icon (hotkey changes also pop the OSD) |
+
+DimmerSound runs from the system tray (no console window); diagnostics are appended to `dimmersound.log` beside the exe.
 
 ## Audio routing modes
 

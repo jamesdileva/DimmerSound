@@ -340,7 +340,7 @@ impl GammaDimmer {
                 true
             }
             Err(e) => {
-                println!("overlay: create failed for '{name}': {e}");
+                logln!("overlay: create failed for '{name}': {e}");
                 false
             }
         }

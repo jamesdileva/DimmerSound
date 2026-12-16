@@ -42,6 +42,13 @@ Unit-testable logic (add tests with the code, Sprint 1+):
 - [ ] Sleep → wake with boost active: recovers or exits boost cleanly.
 - [x] Returning to ≤100% (Sprint 4 driven test): panic reset logged pipeline `stopped`, native volume responsive, and re-raising >100% restarted the pipeline; clean exit while boosting joined the worker.
 
+### Tray / OSD (Sprint 7, owner-driven)
+- [x] Tray icon present in notification area; tooltip shows live brightness/volume/routing (needs `NIF_SHOWTIP` on Win11 — fixed after first attempt).
+- [x] Hotkey changes pop the fading OSD (brightness blue bar; volume amber beyond 100%); OSD does not steal focus (typing continued with it up).
+- [x] Right-click menu: Volume ±/Brightness ± actions take effect, routing toggle flips mode (tooltip + log confirm, loopback pipeline verified capturing music after toggle), Panic reset and Exit work (clean exit logged, icon removed).
+- [x] Double-click tray icon pops the OSD with current values.
+- [x] Windowed subsystem: no console window; `dimmersound.log` beside exe records startup/hotkeys/pipelines; `--version` verified via log in CI.
+
 ### Lifecycle / config
 - [x] Second launch while running (Sprint 2 driven test): mutex declines it (`already running`), first instance keeps running.
 - [x] Restart (Sprint 2 driven test): brightness 85% + volume 90% re-applied from `config.toml` on relaunch; routing mode persists (acted on from Sprint 4/5).

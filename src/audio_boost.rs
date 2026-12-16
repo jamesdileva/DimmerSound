@@ -23,7 +23,7 @@
 //! allocation** — errors/stats formatting happens only on pipeline
 //! entry/exit and at 5 s report intervals, never per sample/packet.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -78,6 +78,9 @@ pub struct SharedAudioState {
     /// Serialises endpoint pinning (worker, pipeline entry) against
     /// main-thread endpoint changes (≤100% transitions, panic reset).
     pub endpoint_lock: Mutex<()>,
+    /// Live routing mode (0 = VbCable, 1 = ProcessLoopback); tray toggle
+    /// flips it and the worker picks it up on the next pipeline entry.
+    mode: AtomicU8,
 }
 
 impl SharedAudioState {
@@ -87,6 +90,22 @@ impl SharedAudioState {
             boost_active: AtomicBool::new(false),
             running: AtomicBool::new(true),
             endpoint_lock: Mutex::new(()),
+            mode: AtomicU8::new(0),
+        }
+    }
+
+    pub fn set_mode(&self, mode: BoostMode) {
+        self.mode.store(
+            u8::from(mode == BoostMode::ProcessLoopback),
+            Ordering::Release,
+        );
+    }
+
+    pub fn mode(&self) -> BoostMode {
+        if self.mode.load(Ordering::Acquire) == 1 {
+            BoostMode::ProcessLoopback
+        } else {
+            BoostMode::VbCable
         }
     }
 
@@ -176,7 +195,7 @@ pub fn spawn_boost_worker(
         // the matching uninitialise at the bottom of the thread body.
         let com_hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         if com_hr.is_err() {
-            println!(
+            logln!(
                 "boost worker: CoInitializeEx failed (0x{:08X}); boost unavailable",
                 com_hr.0 as u32
             );
@@ -188,17 +207,18 @@ pub fn spawn_boost_worker(
             AvSetMmThreadCharacteristicsW(windows::core::w!("Pro Audio"), &raw mut task_index)
         } {
             Ok(handle) => {
-                println!("boost worker: MMCSS 'Pro Audio' registered (task {task_index})");
+                logln!("boost worker: MMCSS 'Pro Audio' registered (task {task_index})");
                 Some(handle)
             }
             Err(e) => {
-                println!(
+                logln!(
                     "boost worker: MMCSS registration failed ({e}); continuing without elevation"
                 );
                 None
             }
         };
 
+        state.set_mode(mode);
         while state.running.load(Ordering::Acquire) {
             let vol = state.target_volume_pct();
             if vol <= crate::audio::MAX_NATIVE_VOLUME_PCT {
@@ -208,7 +228,7 @@ pub fn spawn_boost_worker(
             }
             state.boost_active.store(true, Ordering::Release);
             let pipeline_started = Instant::now();
-            let pipeline_result = match mode {
+            let pipeline_result = match state.mode() {
                 BoostMode::VbCable => run_boost_pipeline(&state, &output_device),
                 BoostMode::ProcessLoopback => run_loopback_pipeline(&state, &output_device),
             };
@@ -217,7 +237,7 @@ pub fn spawn_boost_worker(
                     // Normal exit: target dropped to ≤100% or shutdown.
                 }
                 Err(msg) => {
-                    println!("boost pipeline error: {msg}");
+                    logln!("boost pipeline error: {msg}");
                     // Fast failures (e.g. cable unplugged/absent) retry
                     // slower to avoid log spam + hammering enumeration.
                     let backoff = if pipeline_started.elapsed() < Duration::from_secs(2) {
@@ -235,7 +255,7 @@ pub fn spawn_boost_worker(
             let _ = unsafe { AvRevertMmThreadCharacteristics(handle) };
         }
         unsafe { CoUninitialize() };
-        println!("boost worker: stopped");
+        logln!("boost worker: stopped");
     })
 }
 
@@ -261,13 +281,13 @@ fn run_boost_pipeline(state: &SharedAudioState, output_device: &str) -> Result<(
     let (capture_device, render_device, capture_name, render_name, default_name) =
         select_endpoints(&enumerator, output_device)?;
     if !is_cable_input(&default_name) {
-        println!(
+        logln!(
             "boost: warning — default output is '{default_name}', not '{CABLE_INPUT_NAME}'. \
              Apps must play to {CABLE_INPUT_NAME} (or be routed there) for boosted capture; \
              direct-to-cable sources are unaffected."
         );
     }
-    println!(
+    logln!(
         "boost pipeline: capture='{capture_name}' render='{render_name}' default='{default_name}'"
     );
 
@@ -306,7 +326,7 @@ fn run_boost_pipeline(state: &SharedAudioState, output_device: &str) -> Result<(
             .map_err(|e| format!("render start: {}", err_text(&e)))?;
     }
     drop(endpoint_guard);
-    println!("boost pipeline: started (canonical PCM16 {SAMPLE_RATE} Hz stereo)");
+    logln!("boost pipeline: started (canonical PCM16 {SAMPLE_RATE} Hz stereo)");
 
     let result = sample_loop(
         state,
@@ -649,7 +669,7 @@ fn ramp_session_volume(session: &TrackedSession, from: f32, to: f32) {
         }
         .clamp(0.0, 1.0);
         if let Err(e) = unsafe { session.volume.SetMasterVolume(vol, std::ptr::null()) } {
-            println!(
+            logln!(
                 "loopback: volume ramp pid={} failed: {}",
                 session.pid,
                 err_text(&e)
@@ -683,7 +703,7 @@ fn duck_new_sessions(device: &IMMDevice, tracked: &mut Vec<TrackedSession>, own_
     let fresh = match collect_sessions(device) {
         Ok(f) => f,
         Err(e) => {
-            println!("loopback: re-duck collect failed: {e}");
+            logln!("loopback: re-duck collect failed: {e}");
             return 0;
         }
     };
@@ -696,7 +716,7 @@ fn duck_new_sessions(device: &IMMDevice, tracked: &mut Vec<TrackedSession>, own_
         }
     }
     if added > 0 {
-        println!("loopback: ducked {added} new session(s) launched mid-boost");
+        logln!("loopback: ducked {added} new session(s) launched mid-boost");
     }
     added
 }
@@ -727,7 +747,7 @@ fn run_loopback_pipeline(state: &SharedAudioState, output_device: &str) -> Resul
     // any boosted audio starts, so there is no double-onset overlap.
     let mut tracked = collect_sessions(&default_device)?;
     let ducked = duck_tracked(&tracked, own_pid);
-    println!(
+    logln!(
         "loopback pipeline: ducked {ducked} session(s) to {:.0}%",
         DUCK_FACTOR * 100.0
     );
@@ -737,7 +757,7 @@ fn run_loopback_pipeline(state: &SharedAudioState, output_device: &str) -> Resul
         let mut endpoints = enumerate_render_endpoints(&enumerator)?;
         let (render_endpoint, _default_name) =
             pick_render_endpoint(&enumerator, &mut endpoints, output_device)?;
-        println!(
+        logln!(
             "loopback pipeline: capture='process-loopback (exclude own pid {own_pid})' render='{}'",
             render_endpoint.name
         );
@@ -775,7 +795,7 @@ fn run_loopback_pipeline(state: &SharedAudioState, output_device: &str) -> Resul
                 .Start()
                 .map_err(|e| format!("loopback render start: {}", err_text(&e)))?;
         }
-        println!("loopback pipeline: started (float32 {SAMPLE_RATE} Hz stereo, engagement ramp {ENGAGEMENT_RAMP:?})");
+        logln!("loopback pipeline: started (float32 {SAMPLE_RATE} Hz stereo, engagement ramp {ENGAGEMENT_RAMP:?})");
 
         let loop_result = loopback_sample_loop(
             state,
@@ -794,7 +814,7 @@ fn run_loopback_pipeline(state: &SharedAudioState, output_device: &str) -> Resul
     })();
 
     let restored = restore_tracked(&tracked, own_pid);
-    println!("loopback pipeline: sessions restored ({restored})");
+    logln!("loopback pipeline: sessions restored ({restored})");
     result
 }
 
@@ -824,7 +844,7 @@ fn loopback_sample_loop(
     {
         let desired_gain = crate::audio::boost_gain(state.target_volume_pct());
         if desired_gain != current_desired {
-            println!(
+            logln!(
                 "loopback: gain {current_desired:.2}x -> {desired_gain:.2}x (target {}%)",
                 state.target_volume_pct()
             );
@@ -892,7 +912,7 @@ fn loopback_sample_loop(
         }
 
         if last_report.elapsed() >= Duration::from_secs(5) {
-            println!(
+            logln!(
                 "boost(loopback) stats: gain={current_desired:.2}x eff_gain={effective_gain:.1}x peak_recent_comp={recent_peak_comp:.3} frames_captured={frames_captured} dropped={dropped_frames}"
             );
             recent_peak_comp = 0.0;
@@ -907,7 +927,7 @@ fn loopback_sample_loop(
         }
     }
 
-    println!(
+    logln!(
         "boost(loopback) pipeline: stopped (frames_captured={frames_captured} dropped={dropped_frames})"
     );
     let _ = capture_client;
@@ -934,7 +954,7 @@ fn sample_loop(
     {
         let gain = crate::audio::boost_gain(state.target_volume_pct());
         if gain != current_gain {
-            println!(
+            logln!(
                 "boost: gain {current_gain:.2}x -> {gain:.2}x (target {}%)",
                 state.target_volume_pct()
             );
@@ -1000,7 +1020,7 @@ fn sample_loop(
         }
 
         if last_report.elapsed() >= Duration::from_secs(5) {
-            println!(
+            logln!(
                 "boost stats: gain={current_gain:.2}x peak_recent={recent_peak:.3} frames_captured={frames_captured} dropped={dropped_frames}"
             );
             recent_peak = 0.0;
@@ -1011,9 +1031,7 @@ fn sample_loop(
         }
     }
 
-    println!(
-        "boost pipeline: stopped (frames_captured={frames_captured} dropped={dropped_frames})"
-    );
+    logln!("boost pipeline: stopped (frames_captured={frames_captured} dropped={dropped_frames})");
     let _ = capture_client;
     Ok(())
 }

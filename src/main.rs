@@ -1,19 +1,63 @@
+#![windows_subsystem = "windows"]
 //! DimmerSound — portable Windows sub-zero dimmer + 200% volume booster.
 //!
-//! Sprint 5b: gamma dimmer + native volume + boost to 200% (VB-Cable or
-//! process-loopback duck-and-compensate routing, ADR-013)
-//! (`audio_boost` worker), persistent `config.toml`, single-instance
-//! mutex. See `docs/sprint-roadmap.md` and ADR-010.
-//!
-//! No `#![windows_subsystem = "windows"]` yet: the console stays visible so
-//! hotkey/gamma/volume results are observable during manual testing. The
-//! switch to subsystem=windows lands with the tray icon in Sprint 7.
+//! Sprint 7: gamma dimmer + overlay, native/boost volume (VB-Cable or
+//! process-loopback routing), tray icon + OSD HUD, persistent
+//! `config.toml`, single-instance mutex. Windowed subsystem since
+//! Sprint 7: diagnostics go to `dimmersound.log` beside the exe via
+//! `logln!` (see below). See `docs/sprint-roadmap.md` and ADR-010+.
+
+/// Append one timestamped line to `dimmersound.log` beside the exe.
+/// The windowed subsystem has no console, so this file is the diagnostic
+/// channel (hotkey actions, pipeline events, errors).
+pub fn log_msg(args: std::fmt::Arguments<'_>) {
+    use std::io::Write;
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let stamp = format!(
+        "[{:02}:{:02}:{:02}]",
+        (secs / 3600) % 24,
+        (secs / 60) % 60,
+        secs % 60
+    );
+    let _guard = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_file_path())
+    {
+        let _ = writeln!(file, "{stamp} {args}");
+    }
+}
+
+static LOG_PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+pub fn log_file_path() -> &'static std::path::Path {
+    LOG_PATH.get_or_init(|| {
+        std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join("dimmersound.log")))
+            .unwrap_or_else(|| std::env::temp_dir().join("dimmersound.log"))
+    })
+}
+
+#[macro_export]
+macro_rules! logln {
+    ($($arg:tt)*) => {{
+        $crate::log_msg(format_args!($($arg)*))
+    }};
+}
 
 mod audio;
 mod audio_boost;
 mod config;
 mod dimmer;
+mod osd;
 mod overlay;
+mod tray;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -21,6 +65,8 @@ use std::sync::Arc;
 use audio_boost::{BoostMode, SharedAudioState};
 use config::{Config, HotkeyBindings, RoutingMode};
 use dimmer::{GammaDimmer, BRIGHTNESS_STEP_PCT};
+use osd::{OsdKind, OsdWindow};
+use tray::TrayIcon;
 use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
 use windows::Win32::System::Threading::CreateMutexW;
@@ -54,32 +100,32 @@ const HOTKEY_IDS: [i32; 6] = [
 /// existing instance instead.
 const SINGLE_INSTANCE_MUTEX_NAME: &str = "Local\\DimmerSoundSingleton";
 
-fn print_help() {
+fn help_text() -> String {
     let b = HotkeyBindings::default();
-    println!("DimmerSound {} (Sprint 4)", env!("CARGO_PKG_VERSION"));
-    println!(
-        "Sub-zero dimming (15%-100%) + volume 0%-200% (boost via VB-Audio Cable, not bundled - see README). Hotkeys (defaults, remappable in config.toml):"
-    );
-    println!(
-        "  {} / {}  brightness up/down ({}% steps, floor 15%)",
-        b.brightness_up, b.brightness_down, BRIGHTNESS_STEP_PCT
-    );
-    println!(
-        "  {} / {}  volume up/down ({}% steps, to 200% via VB-Cable boost)",
+    format!(
+        "DimmerSound {} (Sprint 7)\n\
+         Sub-zero dimming (15%-100%) + volume 0%-200% (VB-Cable or process-loopback boost; see README).\n\
+         Hotkeys (defaults, remappable in config.toml):\n\
+         \x20 {} / {}  brightness up/down ({}% steps, floor 15%)\n\
+         \x20 {} / {}  volume up/down ({}% steps, to 200% boost)\n\
+         \x20 {}         panic reset: 100% brightness + 100% native volume\n\
+         \x20 {}            clean exit (restores original gamma, saves config)\n\
+         Tray icon: right-click for menu, double-click for status OSD.\n\
+         Config: {}\n\
+         Log: {}\n\
+         See README.md / docs/sprint-roadmap.md",
+        env!("CARGO_PKG_VERSION"),
+        b.brightness_up,
+        b.brightness_down,
+        BRIGHTNESS_STEP_PCT,
         b.volume_up,
         b.volume_down,
-        audio::VOLUME_STEP_PCT
-    );
-    println!(
-        "  {}         panic reset: 100% brightness + 100% native volume",
-        b.panic_reset
-    );
-    println!(
-        "  {}            clean exit (restores original gamma, saves config)",
-        b.exit
-    );
-    println!("Config: {}", config::default_config_path().display());
-    println!("See docs/sprint-roadmap.md");
+        audio::VOLUME_STEP_PCT,
+        b.panic_reset,
+        b.exit,
+        config::default_config_path().display(),
+        log_file_path().display(),
+    )
 }
 
 /// Acquire the single-instance mutex. `Ok(Some(handle))` = we are the instance
@@ -125,7 +171,7 @@ fn register_hotkeys(bindings: &HotkeyBindings) -> bool {
             Ok(()) => {}
             Err(err) => {
                 all_ok = false;
-                println!(
+                logln!(
                     "warning: RegisterHotKey id={id} ({binding}) failed: {err} \
                      (already in use by another app?)"
                 );
@@ -148,16 +194,16 @@ fn persist_config(path: &Path, config: &mut Config, dimmer: &GammaDimmer, volume
     config.brightness_pct = dimmer.current_pct();
     config.volume_pct = volume_pct;
     if let Err(e) = config::save_config_file(path, config) {
-        println!("warning: could not save config {}: {e}", path.display());
+        logln!("warning: could not save config {}: {e}", path.display());
     }
 }
 
 fn apply_brightness(dimmer: &mut GammaDimmer, next_pct: u32) {
     let ok = dimmer.set_brightness(next_pct);
     if ok {
-        println!("brightness: {}%", dimmer.current_pct());
+        logln!("brightness: {}%", dimmer.current_pct());
     } else {
-        println!(
+        logln!(
             "brightness: {}% requested but gamma ramp REJECTED on all monitors, still at {}% \
              (monitors_seen={}, last_error={:?}; driver floor/HDR lock? Tier 2 overlay fallback arrives in Sprint 6)",
             next_pct,
@@ -174,13 +220,11 @@ fn apply_native_volume(current_pct: u32, next_pct: u32) -> u32 {
     let next_pct = audio::clamp_native_volume_pct(next_pct);
     match audio::set_native_endpoint_volume(audio::volume_scalar_from_pct(next_pct)) {
         Ok(()) => {
-            println!("volume: {next_pct}% (native endpoint)");
+            logln!("volume: {next_pct}% (native endpoint)");
             next_pct
         }
         Err(err) => {
-            println!(
-                "warning: setting volume {next_pct}% failed: {err} (staying at {current_pct}%)"
-            );
+            logln!("warning: setting volume {next_pct}% failed: {err} (staying at {current_pct}%)");
             current_pct
         }
     }
@@ -212,12 +256,12 @@ fn apply_volume_transition(state: &SharedAudioState, current_pct: u32, next_pct:
         state.set_target_volume_pct(next_pct);
         match audio::set_native_endpoint_volume(audio::volume_scalar_from_pct(next_pct)) {
             Ok(()) => {
-                println!("volume: {next_pct}% (native endpoint)");
+                logln!("volume: {next_pct}% (native endpoint)");
                 next_pct
             }
             Err(err) => {
                 state.set_target_volume_pct(current_pct);
-                println!(
+                logln!(
                     "warning: setting volume {next_pct}% failed: {err} (staying at {current_pct}%)"
                 );
                 current_pct
@@ -225,7 +269,7 @@ fn apply_volume_transition(state: &SharedAudioState, current_pct: u32, next_pct:
         }
     } else {
         state.set_target_volume_pct(next_pct);
-        println!(
+        logln!(
             "volume: {next_pct}% (boost x{:.2}, VB-Cable routing)",
             audio::boost_gain(next_pct)
         );
@@ -233,14 +277,58 @@ fn apply_volume_transition(state: &SharedAudioState, current_pct: u32, next_pct:
     }
 }
 
+fn refresh_tray_tip(
+    tray: &Option<TrayIcon>,
+    brightness_pct: u32,
+    volume_pct: u32,
+    routing_mode: &str,
+) {
+    if let Some(tray) = tray {
+        tray.update_tip(&tray::format_tray_tip(
+            brightness_pct,
+            volume_pct,
+            routing_mode,
+        ));
+    }
+}
+
+fn show_osd_status(osd: &Option<OsdWindow>, kind: OsdKind, pct: u32) {
+    if let Some(osd) = osd {
+        let label = match kind {
+            OsdKind::Brightness => format!("Brightness {pct}%"),
+            OsdKind::Volume => {
+                if pct > 100 {
+                    format!("Volume {pct}% (boost)")
+                } else {
+                    format!("Volume {pct}%")
+                }
+            }
+        };
+        osd.show(kind, pct, label);
+    }
+}
+
 fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("--version") | Some("-V") => {
-            println!("DimmerSound {}", env!("CARGO_PKG_VERSION"));
+            logln!("DimmerSound {}", env!("CARGO_PKG_VERSION"));
             return;
         }
         Some("--help") | Some("-h") => {
-            print_help();
+            let text = help_text();
+            logln!("{text}");
+            // Windowed subsystem: show the text in a message box as well.
+            let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+            // SAFETY: wide is NUL-terminated and lives through the call.
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::MessageBoxW(
+                    None,
+                    windows::core::PCWSTR(wide.as_ptr()),
+                    windows::core::w!("DimmerSound"),
+                    windows::Win32::UI::WindowsAndMessaging::MB_OK
+                        | windows::Win32::UI::WindowsAndMessaging::MB_ICONINFORMATION,
+                );
+            }
             return;
         }
         _ => {}
@@ -251,11 +339,11 @@ fn main() {
     let instance_mutex: HANDLE = match acquire_single_instance() {
         Ok(Some(handle)) => handle,
         Ok(None) => {
-            println!("DimmerSound is already running; exiting (single-instance mutex '{SINGLE_INSTANCE_MUTEX_NAME}').");
+            logln!("DimmerSound is already running; exiting (single-instance mutex '{SINGLE_INSTANCE_MUTEX_NAME}').");
             return;
         }
         Err(err) => {
-            println!(
+            logln!(
                 "warning: could not create single-instance mutex ({err}); continuing without it"
             );
             HANDLE::default()
@@ -267,7 +355,7 @@ fn main() {
     let com_hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     let com_initialized = com_hr.is_ok();
     if !com_initialized {
-        println!(
+        logln!(
             "warning: CoInitializeEx failed (0x{:08X}); native volume control may be unavailable",
             com_hr.0 as u32
         );
@@ -276,15 +364,15 @@ fn main() {
     let config_path = config::default_config_path();
     let (mut cfg, warnings, existed) = config::load_config_file(&config_path);
     for warning in &warnings {
-        println!("config warning: {warning}");
+        logln!("config warning: {warning}");
     }
     if existed {
-        println!("config: {}", config_path.display());
+        logln!("config: {}", config_path.display());
     } else {
         match config::save_config_file(&config_path, &cfg) {
-            Ok(()) => println!("config: created default at {}", config_path.display()),
+            Ok(()) => logln!("config: created default at {}", config_path.display()),
             Err(e) => {
-                println!(
+                logln!(
                     "warning: could not create config {}: {e} (continuing with defaults)",
                     config_path.display()
                 )
@@ -317,7 +405,7 @@ fn main() {
     } else {
         match audio::set_native_endpoint_volume(1.0) {
             Ok(()) => {
-                println!(
+                logln!(
                     "volume: {}% (boost x{:.2}, endpoint pinned 100%)",
                     cfg.volume_pct,
                     audio::boost_gain(cfg.volume_pct)
@@ -325,9 +413,7 @@ fn main() {
                 cfg.volume_pct
             }
             Err(err) => {
-                println!(
-                    "warning: pinning endpoint for boost failed: {err} (falling back to 100%)"
-                );
+                logln!("warning: pinning endpoint for boost failed: {err} (falling back to 100%)");
                 audio::MAX_NATIVE_VOLUME_PCT
             }
         }
@@ -343,15 +429,20 @@ fn main() {
 
     let hotkeys_ok = register_hotkeys(&cfg.hotkeys);
     if !hotkeys_ok {
-        println!("warning: some hotkeys could not be registered (see above); continuing anyway");
+        logln!("warning: some hotkeys could not be registered (see above); continuing anyway");
     }
     let b = &cfg.hotkeys;
-    println!("DimmerSound running (config {}):", config_path.display());
-    println!(
+    logln!("DimmerSound running (config {}):", config_path.display());
+    logln!(
         "  {} / {} brightness | {} / {} volume | {} panic reset | {} exit",
-        b.brightness_up, b.brightness_down, b.volume_up, b.volume_down, b.panic_reset, b.exit
+        b.brightness_up,
+        b.brightness_down,
+        b.volume_up,
+        b.volume_down,
+        b.panic_reset,
+        b.exit
     );
-    println!(
+    logln!(
         "  routing_mode={} output_device={:?} volume={}%",
         cfg.routing_mode.as_str(),
         if cfg.output_device.is_empty() {
@@ -362,6 +453,26 @@ fn main() {
         target_volume_pct
     );
 
+    let mut tray_icon = match TrayIcon::create(&tray::format_tray_tip(
+        dimmer.current_pct(),
+        target_volume_pct,
+        cfg.routing_mode.as_str(),
+    )) {
+        Ok(tray) => Some(tray),
+        Err(e) => {
+            logln!("warning: tray icon unavailable: {e} (hotkeys still active)");
+            None
+        }
+    };
+    let mut osd_window = match OsdWindow::create() {
+        Ok(osd) => Some(osd),
+        Err(e) => {
+            logln!("warning: OSD unavailable: {e}");
+            None
+        }
+    };
+    let mut last_osd_kind = OsdKind::Brightness;
+
     let mut msg = MSG::default();
     let mut exit_requested = false;
     while !exit_requested {
@@ -371,13 +482,163 @@ fn main() {
         if !have_message {
             break; // WM_QUIT
         }
-        if msg.message == WM_HOTKEY {
+        if msg.message == tray::WM_TRAY_SHOW_MENU {
+            if let Some(tray) = tray_icon.as_ref() {
+                let selected = tray::show_tray_menu(
+                    tray.hwnd(),
+                    dimmer.current_pct(),
+                    target_volume_pct,
+                    cfg.routing_mode.as_str(),
+                );
+                match selected {
+                    tray::MENU_ID_BRIGHT_UP => {
+                        let next = dimmer::step_brightness(
+                            dimmer.current_pct(),
+                            BRIGHTNESS_STEP_PCT as i32,
+                        );
+                        apply_brightness(&mut dimmer, next);
+                        persist_config(&config_path, &mut cfg, &dimmer, target_volume_pct);
+                        last_osd_kind = OsdKind::Brightness;
+                        show_osd_status(&osd_window, OsdKind::Brightness, dimmer.current_pct());
+                        refresh_tray_tip(
+                            &tray_icon,
+                            dimmer.current_pct(),
+                            target_volume_pct,
+                            cfg.routing_mode.as_str(),
+                        );
+                    }
+                    tray::MENU_ID_BRIGHT_DOWN => {
+                        let next = dimmer::step_brightness(
+                            dimmer.current_pct(),
+                            -(BRIGHTNESS_STEP_PCT as i32),
+                        );
+                        apply_brightness(&mut dimmer, next);
+                        persist_config(&config_path, &mut cfg, &dimmer, target_volume_pct);
+                        last_osd_kind = OsdKind::Brightness;
+                        show_osd_status(&osd_window, OsdKind::Brightness, dimmer.current_pct());
+                        refresh_tray_tip(
+                            &tray_icon,
+                            dimmer.current_pct(),
+                            target_volume_pct,
+                            cfg.routing_mode.as_str(),
+                        );
+                    }
+                    tray::MENU_ID_VOL_UP => {
+                        let next = step_target_volume(
+                            target_volume_pct,
+                            audio::VOLUME_STEP_PCT as i32,
+                            boost_enabled,
+                        );
+                        target_volume_pct =
+                            apply_volume_transition(&audio_state, target_volume_pct, next);
+                        persist_config(&config_path, &mut cfg, &dimmer, target_volume_pct);
+                        last_osd_kind = OsdKind::Volume;
+                        show_osd_status(&osd_window, OsdKind::Volume, target_volume_pct);
+                        refresh_tray_tip(
+                            &tray_icon,
+                            dimmer.current_pct(),
+                            target_volume_pct,
+                            cfg.routing_mode.as_str(),
+                        );
+                    }
+                    tray::MENU_ID_VOL_DOWN => {
+                        let next = step_target_volume(
+                            target_volume_pct,
+                            -(audio::VOLUME_STEP_PCT as i32),
+                            boost_enabled,
+                        );
+                        target_volume_pct =
+                            apply_volume_transition(&audio_state, target_volume_pct, next);
+                        persist_config(&config_path, &mut cfg, &dimmer, target_volume_pct);
+                        last_osd_kind = OsdKind::Volume;
+                        show_osd_status(&osd_window, OsdKind::Volume, target_volume_pct);
+                        refresh_tray_tip(
+                            &tray_icon,
+                            dimmer.current_pct(),
+                            target_volume_pct,
+                            cfg.routing_mode.as_str(),
+                        );
+                    }
+                    tray::MENU_ID_PANIC => {
+                        let gamma_ok = dimmer.reset_to_full();
+                        let (volume_ok, effective_pct) = {
+                            let _guard = audio_state
+                                .endpoint_lock
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                            audio_state.set_target_volume_pct(audio::MAX_NATIVE_VOLUME_PCT);
+                            match audio::reset_native_volume_to_full() {
+                                Ok(()) => (true, audio::MAX_NATIVE_VOLUME_PCT),
+                                Err(_) => {
+                                    audio_state.set_target_volume_pct(target_volume_pct);
+                                    (false, target_volume_pct)
+                                }
+                            }
+                        };
+                        target_volume_pct = effective_pct;
+                        logln!(
+                            "PANIC RESET: brightness 100% (gamma_ok={gamma_ok}), native volume 100% (ok={volume_ok})"
+                        );
+                        persist_config(&config_path, &mut cfg, &dimmer, target_volume_pct);
+                        last_osd_kind = OsdKind::Brightness;
+                        show_osd_status(&osd_window, OsdKind::Brightness, dimmer.current_pct());
+                        refresh_tray_tip(
+                            &tray_icon,
+                            dimmer.current_pct(),
+                            target_volume_pct,
+                            cfg.routing_mode.as_str(),
+                        );
+                    }
+                    tray::MENU_ID_TOGGLE_ROUTING => {
+                        cfg.routing_mode = match cfg.routing_mode {
+                            RoutingMode::VbCable => RoutingMode::ProcessLoopback,
+                            RoutingMode::ProcessLoopback => RoutingMode::VbCable,
+                        };
+                        audio_state.set_mode(match cfg.routing_mode {
+                            RoutingMode::VbCable => BoostMode::VbCable,
+                            RoutingMode::ProcessLoopback => BoostMode::ProcessLoopback,
+                        });
+                        logln!(
+                            "routing_mode -> {} (takes effect on next boost pipeline entry)",
+                            cfg.routing_mode.as_str()
+                        );
+                        persist_config(&config_path, &mut cfg, &dimmer, target_volume_pct);
+                        refresh_tray_tip(
+                            &tray_icon,
+                            dimmer.current_pct(),
+                            target_volume_pct,
+                            cfg.routing_mode.as_str(),
+                        );
+                    }
+                    tray::MENU_ID_EXIT => {
+                        logln!("exit requested (tray menu)");
+                        exit_requested = true;
+                    }
+                    _ => {}
+                }
+            }
+        } else if msg.message == tray::WM_TRAY_SHOW_OSD {
+            match last_osd_kind {
+                OsdKind::Brightness => {
+                    show_osd_status(&osd_window, OsdKind::Brightness, dimmer.current_pct())
+                }
+                OsdKind::Volume => show_osd_status(&osd_window, OsdKind::Volume, target_volume_pct),
+            }
+        } else if msg.message == WM_HOTKEY {
             match msg.wParam.0 as i32 {
                 HK_BRIGHT_UP => {
                     let next =
                         dimmer::step_brightness(dimmer.current_pct(), BRIGHTNESS_STEP_PCT as i32);
                     apply_brightness(&mut dimmer, next);
                     persist_config(&config_path, &mut cfg, &dimmer, target_volume_pct);
+                    last_osd_kind = OsdKind::Brightness;
+                    show_osd_status(&osd_window, OsdKind::Brightness, dimmer.current_pct());
+                    refresh_tray_tip(
+                        &tray_icon,
+                        dimmer.current_pct(),
+                        target_volume_pct,
+                        cfg.routing_mode.as_str(),
+                    );
                 }
                 HK_BRIGHT_DOWN => {
                     let next = dimmer::step_brightness(
@@ -386,6 +647,14 @@ fn main() {
                     );
                     apply_brightness(&mut dimmer, next);
                     persist_config(&config_path, &mut cfg, &dimmer, target_volume_pct);
+                    last_osd_kind = OsdKind::Brightness;
+                    show_osd_status(&osd_window, OsdKind::Brightness, dimmer.current_pct());
+                    refresh_tray_tip(
+                        &tray_icon,
+                        dimmer.current_pct(),
+                        target_volume_pct,
+                        cfg.routing_mode.as_str(),
+                    );
                 }
                 HK_VOL_UP => {
                     let next = step_target_volume(
@@ -396,6 +665,14 @@ fn main() {
                     target_volume_pct =
                         apply_volume_transition(&audio_state, target_volume_pct, next);
                     persist_config(&config_path, &mut cfg, &dimmer, target_volume_pct);
+                    last_osd_kind = OsdKind::Volume;
+                    show_osd_status(&osd_window, OsdKind::Volume, target_volume_pct);
+                    refresh_tray_tip(
+                        &tray_icon,
+                        dimmer.current_pct(),
+                        target_volume_pct,
+                        cfg.routing_mode.as_str(),
+                    );
                 }
                 HK_VOL_DOWN => {
                     let next = step_target_volume(
@@ -406,6 +683,14 @@ fn main() {
                     target_volume_pct =
                         apply_volume_transition(&audio_state, target_volume_pct, next);
                     persist_config(&config_path, &mut cfg, &dimmer, target_volume_pct);
+                    last_osd_kind = OsdKind::Volume;
+                    show_osd_status(&osd_window, OsdKind::Volume, target_volume_pct);
+                    refresh_tray_tip(
+                        &tray_icon,
+                        dimmer.current_pct(),
+                        target_volume_pct,
+                        cfg.routing_mode.as_str(),
+                    );
                 }
                 HK_PANIC_RESET => {
                     let gamma_ok = dimmer.reset_to_full();
@@ -424,13 +709,21 @@ fn main() {
                         }
                     };
                     target_volume_pct = effective_pct;
-                    println!(
+                    logln!(
                         "PANIC RESET: brightness 100% (gamma_ok={gamma_ok}), native volume 100% (ok={volume_ok})"
                     );
                     persist_config(&config_path, &mut cfg, &dimmer, target_volume_pct);
+                    last_osd_kind = OsdKind::Brightness;
+                    show_osd_status(&osd_window, OsdKind::Brightness, dimmer.current_pct());
+                    refresh_tray_tip(
+                        &tray_icon,
+                        dimmer.current_pct(),
+                        target_volume_pct,
+                        cfg.routing_mode.as_str(),
+                    );
                 }
                 HK_EXIT => {
-                    println!("exit requested ({})", cfg.hotkeys.exit);
+                    logln!("exit requested ({})", cfg.hotkeys.exit);
                     exit_requested = true;
                 }
                 _ => {}
@@ -445,7 +738,7 @@ fn main() {
 
     // Persist final state (brightness = currently applied dim level; gamma
     // itself is restored below, and re-applied from config on next launch).
-    println!(
+    logln!(
         "saving config to {} (brightness {}%, volume {}%)",
         config_path.display(),
         dimmer.current_pct(),
@@ -453,9 +746,15 @@ fn main() {
     );
     persist_config(&config_path, &mut cfg, &dimmer, target_volume_pct);
     unregister_hotkeys();
+    if let Some(tray) = tray_icon.as_mut() {
+        tray.remove();
+    }
+    if let Some(osd) = osd_window.as_mut() {
+        osd.destroy();
+    }
 
     if let Some(handle) = worker_handle {
-        println!("stopping boost worker...");
+        logln!("stopping boost worker...");
         audio_state
             .running
             .store(false, std::sync::atomic::Ordering::Release);
@@ -466,7 +765,7 @@ fn main() {
     // then explicit drop (Drop would also restore, this just pins the order
     // and the log line).
     let restored = dimmer.restore_originals();
-    println!("gamma restored on exit: {restored}");
+    logln!("gamma restored on exit: {restored}");
     drop(dimmer);
 
     if !instance_mutex.is_invalid() {

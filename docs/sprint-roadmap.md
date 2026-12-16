@@ -139,16 +139,16 @@
 
 **DoD:** single-monitor visual pass ✅ — dimmed through the old 65% gamma stop to a near-black 15% floor (overlay-assisted below 65%), panic reset restored instantly (`gamma_ok=true`), exit left screen normal (`gamma restored on exit: true`). HDR-on toggle and multi-monitor rows remain honestly untested (Sprint 8).
 
-## Sprint 7 — Tray icon + OSD HUD
+## Sprint 7 — Tray icon + OSD HUD ✅
 
 **Goal:** Mouse-friendly, Linux-style feedback.
 
 **In scope**
-- `Shell_NotifyIconW` tray icon + menu (brightness/volume sliders or steppers, routing mode, exit).
-- Fading OSD HUD (bottom-centre, ~1.2 s fade): white/blue 0–100%, amber/orange 101–200%.
-- Switch binary to `#![windows_subsystem = "windows"]` (no console) once tray exists.
+- [x] `Shell_NotifyIconW` tray icon (embedded generated ICO, dynamic tooltip with brightness/volume/routing) + popup menu (brightness/volume steppers, live routing toggle, panic reset, exit). Menu actions post to the main loop; hidden popup window (not message-only) so menu selection registers; `NIF_SHOWTIP` for Win11 tooltips (ADR-016).
+- [x] Fading OSD HUD (bottom-centre of primary work area, ~1.2 s hold+fade): blue ≤100%, amber >100% segment for volume. Shown on hotkey/tray changes and tray double-click.
+- [x] `#![windows_subsystem = "windows"]`; diagnostics via `dimmersound.log` beside the exe (`logln!`); CI `--version` smoke asserts on the log file.
 
-**DoD:** full control without hotkeys; OSD never steals focus; exit from tray restores gamma + ≤100% volume.
+**DoD:** owner-driven pass ✅ — tray icon present, hotkey OSDs seen (brightness + amber volume), right-click menu + Volume+ click works, tooltip shows live values, routing toggle switches mode in tooltip/log (loopback pipeline verified capturing real music at ×1.70 that same session), double-click OSD works, tray Exit quits cleanly (`gamma restored on exit: true`, icon removed). Known: synthetic key injection stopped reaching hotkeys this session (environmental; physical input used).
 
 ## Sprint 8 — Hardening + v0.1.0 release
 

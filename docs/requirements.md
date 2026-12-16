@@ -17,7 +17,7 @@ Source of truth for *what* the product must do. Technical *how* lives in
 | FR-8 | Dimming still works when gamma is locked (HDR/ACM) or driver-floored (<0.50×, ADR-007): click-through layered overlay (Sprint 6; driver-floor path verified single-monitor, HDR-on/multi-monitor hardware rows deferred to Sprint 8) | 6 |
 | FR-9 | Settings persist in `config.toml` (brightness, volume, routing mode, hotkeys) | 2 |
 | FR-10 | Single instance: second launch does not spawn a competing controller | 2 |
-| FR-11 | Tray icon + fading OSD HUD; OSD warns visually above 100% volume | 7 |
+| FR-11 | Tray icon + fading OSD HUD; OSD warns visually above 100% volume (Sprint 7: menu steppers/routing toggle/exit, dynamic tooltip, double-click OSD; windowed subsystem + `dimmersound.log`) | 7 ✅ |
 | FR-12 | Global hotkeys: `Alt+↑/↓` brightness, `Ctrl+Alt+↑/↓` volume, `Ctrl+Alt+Home` reset | 1–2 |
 
 ## Non-functional requirements
