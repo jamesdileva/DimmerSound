@@ -21,7 +21,7 @@
 | 2 | Native volume 0–100% + config + single-instance | Hotkeys drive endpoint volume; settings persist across restarts |
 | 3 | Audio spike: Process Loopback validation | **No-go for boost isolation** (ADR-010); spike archived on branch |
 | 4 | Audio boost 101–200% (VB-Audio Cable primary) | Boost pipeline proven via cable route (tone stats, panic restart/stop) |
-| 5 | Process Loopback revisit — blocked | Only proceeds if a new isolation spike proves a viable mechanism |
+| 5 | Process Loopback isolation gate | **Gate failed (echo audible)** — deferred indefinitely, ADR-012 |
 | 6 | HDR / multi-monitor overlay fallback (Tier 2) | Dimming works with HDR on / gamma locked |
 | 7 | Tray icon + fading OSD HUD | Mouse-usable tray UI; visual 100%→200% warning state |
 | 8 | Hardening + v0.1.0 release | Device-change/sleep-wake handled; signed-off test matrix; GitHub Release `.exe` |
@@ -102,15 +102,17 @@
 
 **DoD:** driven verification ✅ — external tone rendered into `CABLE Input` appeared in boost stats (`gain=1.40x peak_recent=0.300`, dropped=0 after partial-packet writes), gain tracked each hotkey step, panic reset stopped the pipeline, re-engagement at 110% restarted it, clean exit while boosting joined the worker (`boost worker: stopped`) with gamma restore. Idle-CPU/under-load rows remain for Sprint 8.
 
-## Sprint 5 — Process Loopback revisit (blocked on isolation research)
+## Sprint 5 — Process Loopback isolation gate ✅ (gate failed)
 
-**Goal:** Only proceeds if a *new* spike proves an original-audio isolation mechanism that does not silence the capture (ADR-010 killed session mute/volume). Candidates to research then: APO-level tap, per-app endpoint routing policy, or other engine-level approaches — none assumed.
+**Goal:** Prove an original-audio isolation mechanism that does not silence the capture (ADR-010 killed mute/volume-zero). Branch `spike/loopback-isolation` off the Sprint 3 harness.
 
-**In scope (placeholder — requires its own spike + ADR first)**
-- Gate: fresh spike must demonstrate boosted output with originals inaudible *and* capture intact, on the test machine.
-- If gate passes: reuse archived spike harness (`spike/process-loopback`) capture/render code as basis.
+**In scope**
+- [x] **Duck-and-compensate spike:** duck other sessions to 1%/5% (tap is post-gain, so capture scales equally — measured exactly: RMS 0.212→0.00212), compensate ÷F in the gain stage (float capture; compensated RMS restored to 0.318 at ×1.5), periodic re-duck of mid-run sessions, restore on exit.
+- [x] **Paper check — APO:** needs a production-signed driver package (INF, admin, Hardware Dev Center signing, loads in audiodg) — incompatible with a portable exe. Rejected.
+- [x] **Paper check — per-app routing policy:** undocumented `IAudioPolicyConfigFactory` (build-dependent vtable slots, preference not persisted across relaunch, needs a silent endpoint to route to — circular with VB-Cable). Rejected for v1.
+- [x] **Listening gate:** owner heard the boosted tones with **audible echo** (direct residual × pipeline latency) → **NO-GO** (ADR-012). Measurements passing is not quality passing.
 
-**DoD:** gate ADR recorded; no boost code lands on hope.
+**DoD:** gate ADR-012 recorded ✅; both spike branches archived ✅; Process Loopback moved to Future; VB-Cable remains the boost route. No boost code landed on hope.
 
 ## Sprint 6 — HDR / multi-monitor overlay fallback (Tier 2)
 
@@ -150,6 +152,7 @@
 
 ## Explicitly deferred / future
 
+- **Process Loopback boost (zero-driver):** deferred indefinitely after ADR-010 + ADR-012 (isolation kills or echoes). Revisit only with a genuinely new mechanism (e.g. a future Windows API change); VB-Cable is the supported boost route.
 - Code signing (SmartScreen trust) — post-1.0, needs a cert decision.
 - Auto-start on login, per-app volume, microphone boost — only if requested after v0.1.
 - Linux/macOS ports — permanently out of scope (Windows-only Win32/WASAPI design).
