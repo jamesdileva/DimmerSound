@@ -29,15 +29,22 @@ mark superseded entries instead.
 - **Decision:** Tray/OSD/hotkeys via raw Win32 + `windows` crate; no egui/iced/etc. Keeps size, startup, and dependency surface minimal for a tray utility.
 - **Consequences:** More manual HWND/message-loop code; accepted trade-off. Revisit only if OSD/tray scope grows.
 
-## ADR-005 — Release profile: `panic = "abort"` is an open question, not a given
+## ADR-005 — Release profile: keep `panic = unwind` (measured, Sprint 1)
 
-- **Status:** Open — decide in Sprint 1
+- **Status:** Decided (Sprint 1, 2026-12-15)
 - **Context:** `architecture.md` §6.1 sets `panic = "abort"` for size. But abort does **not** unwind, so `GammaDimmer::drop` (gamma restoration, NFR-4) will not run on the panic path — this undermines a core safety valve.
-- **Options:** (a) keep unwind (default) so Drop restore works on panic, accept larger exe; (b) `panic="abort"` + avoid panics in dimmer paths + explicit restore-on-error; (c) measure both, choose by actual size/safety evidence.
-- **Decision:** Sprint 0 scaffold builds with default unwind. Sprint 1 measures and records the choice here before any exit-safety claim is made.
+- **Evidence (Sprint 1 builds, same profile otherwise):** unwind = 135,168 bytes; `panic=abort` (via `RUSTFLAGS`) = 129,536 bytes. Abort saves 5,632 bytes (4.2%) — irrelevant against the <600 KB target, and it forfeits Drop-on-panic.
+- **Decision:** Keep default unwind; do **not** set `panic = "abort"`. Revisit only in Sprint 8 if size ever actually threatens the target (with explicit restore-on-error paths designed first).
 
 ## ADR-006 — Brightness floor 15%, exponential curve `powf(1.6)`
 
 - **Status:** Accepted (Sprint 0, resolving blueprint inconsistencies)
 - **Context:** `architecture.md` §1 says dimming to 10%, §3.1/§6.2 enforce 15%; §5 suggests `powf(1.8)` while §6.2 code uses `powf(1.6)`.
 - **Decision:** Hard floor **15%** (code-enforced clamp, FR-1), curve exponent **1.6** initially, tuned manually in Sprint 1/6.
+
+## ADR-007 — Tier 1 driver floor: dev machine rejects linear ramps below 0.50× scale
+
+- **Status:** Accepted (Sprint 1, 2026-12-15); owner accepted partial Tier 1 range
+- **Context:** Driven-hotkey testing found `SetDeviceGammaRamp` succeeds down to 65% slider (scale ≈0.50) then returns FALSE (Win32 error 0) for every lower linear ramp. A standalone probe reproduced it exactly: linear scales 1.00→0.50 accepted, 0.45→0.00 rejected, in both directions, exponent or linear, with identity resets between. Power-curve ramps with endpoint 65535 are accepted at any midtone darkness, but leave whites at full brightness (not true dimming) — rejected as the mechanism.
+- **Decision:** (1) Tier 1 reports the last *applied* percentage — on total rejection `current_pct` does not advance, so UI/logs never claim dimming that did not happen. (2) The 15% code floor/clamp remains (it governs requests and machines whose drivers accept deeper ramps). (3) Full-range dimming below a driver floor, and dimming where gamma is HDR-locked entirely, remains the Sprint 6 overlay's job; Sprint 6 scope may be descoped at its planning if HDR testing shows Tier 1 suffices.
+- **Consequences:** Effective Tier 1 range on the dev machine is 65%–100% slider (0.50–1.00 scale). Panic-reset forces identity (100%), which every tested driver accepts.

@@ -11,10 +11,10 @@ documentation = "https://github.com/jamesdileva/DimmerSound/blob/main/architectu
 keywords = ["windows", "brightness", "volume", "wasapi", "win32"]
 categories = ["command-line-utilities"]
 
-# Sprint 0 scaffold: no `windows` crate dependency yet.
-# Sprint 1 adds windows-rs for gamma/hotkeys (see docs/decisions.md ADR-004).
+# Sprint 1: minimal windows-rs surface (gamma, hotkeys, native volume only).
+# Later sprints add features incrementally (audio capture Sprint 3+, tray Sprint 7).
 # Note: no `#![windows_subsystem = "windows"]` yet — console stays visible so
-# the scaffold stub can be smoke-tested; switch when the tray icon lands (Sprint 7).
+# hotkey/gamma results are observable; switch when the tray icon lands (Sprint 7).
 
 [[bin]]
 name = "DimmerSound"
@@ -25,5 +25,8 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 strip = true
-# Deliberately NO panic = "abort" yet (ADR-005): abort breaks Drop-based
-# gamma restoration on panic. Sprint 1 measures size both ways and decides.
+
+[dependencies]
+windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_ColorSystem", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+# Deliberately NO panic = "abort" (ADR-005, measured Sprint 1: abort saves
+# only 5,632 bytes / 4.2% but disables Drop-based gamma restoration on panic).

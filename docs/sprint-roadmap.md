@@ -45,19 +45,22 @@
 
 ---
 
-## Sprint 1 — Dimmer core (Tier 1 gamma) + safety
+## Sprint 1 — Dimmer core (Tier 1 gamma) + safety ✅
 
 **Goal:** SDR sub-zero dimming below the hardware floor, with no way to lock the user out.
 
 **In scope**
-- `GammaDimmer` from `architecture.md` §6.2: `SetDeviceGammaRamp` per active monitor, exponential curve `powf(1.6)` (tunable), hard floor **15%**, steps of 5–10%.
-- Hotkeys: `Alt+↑/↓` brightness. Panic reset: `Ctrl+Alt+Home` → 100% + native volume 1.0.
-- `Drop` restoration of the original gamma ramp on clean exit; decide `panic` profile (see ADR-005).
-- Unit tests: clamp/floor, curve monotonicity, ramp generation bounds.
+- [x] `GammaDimmer` from `architecture.md` §6.2: `SetDeviceGammaRamp` per active monitor, exponential curve `powf(1.6)` (tunable), hard floor **15%**, steps of 5%.
+- [x] Hotkeys: `Alt+↑/↓` brightness. Panic reset: `Ctrl+Alt+Home` → 100% + native volume 1.0.
+- [x] `Drop` restoration of the original gamma ramp on clean exit; `panic` profile decided by measurement (ADR-005: keep unwind, abort saves only 4.2%).
+- [x] Unit tests: clamp/floor, curve monotonicity, ramp generation bounds (8 tests).
+- [x] `Ctrl+Alt+Q` clean-exit hotkey (added in planning: without it the Drop/restore path cannot be exercised until the Sprint 7 tray).
 
 **Out of scope:** HDR overlay (Sprint 6), tray/OSD (Sprint 7), audio boost (Sprint 4).
 
-**DoD:** manual SDR check per `docs/test-plan.md`; reset verified after killing process mid-dim (gamma restored on relaunch/exit path documented honestly if kill -9 cannot run Drop).
+**DoD:** driven-hotkey verification on the dev machine ✅ — dimming applied 100→65%, panic reset (`gamma_ok=true`, volume `ok=true`), post-reset dimming, clean-exit restore (`gamma restored: true`).
+
+> **Measured driver limit (ADR-007):** the dev machine's driver rejects linear gamma ramps with scale <0.50 (`SetDeviceGammaRamp` → FALSE, Win32 error 0) — reproducible in isolation, direction-independent. Effective Tier 1 range on this machine is therefore **65%–100% slider (0.50–1.00 luminance scale)**; app state reports the last *applied* % on rejection. Partial range accepted by owner; full-range/HDR completion remains Sprint 6 (overlay). Kill-mid-dim recovery: relaunch + `Ctrl+Alt+Home` forces identity (`Drop` cannot run on hard kill — documented in code/test plan).
 
 ## Sprint 2 — Native volume + config + single-instance
 
@@ -107,7 +110,7 @@
 
 ## Sprint 6 — HDR / multi-monitor overlay fallback (Tier 2)
 
-**Goal:** Dimming when gamma is locked (HDR / ACM / Optimus).
+**Goal:** Dimming when gamma is locked (HDR / ACM / Optimus), and below driver gamma floors (dev machine rejects linear ramps <0.50 scale — Sprint 1 / ADR-007; partial Tier 1 range accepted by owner, so this sprint is re-evaluated/descope-able at its planning if HDR testing shows gamma works acceptably).
 
 **In scope**
 - Detect `SetDeviceGammaRamp` failure / HDR active (`DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO`) → per-monitor borderless `WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` topmost overlay, alpha via `SetLayeredWindowAttributes`.

@@ -23,9 +23,9 @@ Unit-testable logic (add tests with the code, Sprint 1+):
 ## Manual matrix (run relevant rows per sprint; record pass/fail + build in WORKLOG)
 
 ### Dimmer
-- [ ] SDR: `Alt+↓` repeatedly stops at 15% floor; screen stays readable.
-- [ ] `Ctrl+Alt+Home` at 15% restores 100% instantly (incl. while a fullscreen app is focused).
-- [ ] Clean exit from tray/console restores original gamma (Drop path).
+- [x] SDR (Sprint 1, dev machine): `Alt+↓` dims 100→65% applied; below that the driver rejects ramps <0.50× scale (ADR-007) and the app holds/reports the last applied % (65%). The 15% code floor is clamp-enforced + unit-tested; treat driver floor as machine-specific.
+- [x] `Ctrl+Alt+Home` after dimming restores 100% (`gamma_ok=true`) + native volume 100% (`ok=true`) — Sprint 1 driven test.
+- [x] Clean exit (`Ctrl+Alt+Q`, Sprint 1) restores original gamma (`gamma restored: true`); `Drop` path also runs on unwind.
 - [ ] HDR on: gamma path fails → overlay dims instead; clicks/scroll pass through; no focus theft.
 - [ ] Multi-monitor: all monitors dim; overlay (if used) sized per-monitor, no stray windows on Alt+Tab.
 - [ ] Fullscreen game/DirectX: dimming visible (Tier 1) or documented limitation (Tier 2).
@@ -44,7 +44,7 @@ Unit-testable logic (add tests with the code, Sprint 1+):
 - [ ] Second launch while running: single instance (no duplicate tray/process controllers).
 - [ ] Restart: brightness/volume/mode restored from `config.toml`.
 - [ ] Read-only exe folder: config falls back to `%APPDATA%\DimmerSound\`.
-- [ ] Kill process mid-dim: document actual gamma state on next launch (Drop cannot run on kill) — Sprint 1 must define expected behaviour, e.g. relaunch restores 100% first.
+- [x] Kill process mid-dim (Sprint 1 definition): `Drop` cannot run on hard kill; next launch capturing ramps may see the dimmed ramp — recover by relaunch + `Ctrl+Alt+Home`, which forces identity 100% and re-baselines (ADR-007). Tray exit (Sprint 7) removes the console-close kill path.
 
 ## Performance spot-checks (Sprint 8, record actuals in WORKLOG)
 
