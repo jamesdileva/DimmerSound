@@ -194,6 +194,8 @@ pub struct Config {
     /// Physical render endpoint friendly name for boost output.
     /// Empty = auto-detect (default endpoint unless it is a virtual cable).
     pub output_device: String,
+    /// Register in HKCU Run key at startup (Sprint 8.1 autostart setting).
+    pub start_on_startup: bool,
     pub hotkeys: HotkeyBindings,
 }
 
@@ -204,8 +206,17 @@ impl Default for Config {
             volume_pct: MAX_NATIVE_VOLUME_PCT,
             routing_mode: RoutingMode::default(),
             output_device: String::new(),
+            start_on_startup: false,
             hotkeys: HotkeyBindings::default(),
         }
+    }
+}
+
+fn parse_bool_setting(text: &str) -> Option<bool> {
+    match text.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" | "on" => Some(true),
+        "false" | "0" | "no" | "off" => Some(false),
+        _ => None,
     }
 }
 
@@ -255,6 +266,12 @@ pub fn parse_config_text(text: &str) -> (Config, Vec<String>) {
             "output_device" => {
                 config.output_device = value.to_string();
             }
+            "start_on_startup" => match parse_bool_setting(value) {
+                Some(enabled) => config.start_on_startup = enabled,
+                None => warnings.push(format!(
+                    "line {line_no}: invalid boolean for start_on_startup: {value:?} (keeping default)"
+                )),
+            },
             _ => {
                 let target: Option<&mut HotkeyBinding> = match key.as_str() {
                     "hotkey_brightness_up" => Some(&mut config.hotkeys.brightness_up),
@@ -294,6 +311,7 @@ pub fn serialize_config(config: &Config) -> String {
          # output_device: physical endpoint friendly name for boosted audio.\n\
          # Empty = auto-detect (see README).\n\
          output_device = \"{}\"\n\
+         start_on_startup = {}\n\
          hotkey_brightness_up = \"{}\"\n\
          hotkey_brightness_down = \"{}\"\n\
          hotkey_volume_up = \"{}\"\n\
@@ -304,6 +322,7 @@ pub fn serialize_config(config: &Config) -> String {
         config.volume_pct,
         config.routing_mode.as_str(),
         config.output_device,
+        config.start_on_startup,
         config.hotkeys.brightness_up,
         config.hotkeys.brightness_down,
         config.hotkeys.volume_up,
@@ -463,6 +482,7 @@ mod tests {
             volume_pct: 37,
             routing_mode: RoutingMode::VbCable,
             output_device: "Headphones (LIT)".to_string(),
+            start_on_startup: true,
             hotkeys: HotkeyBindings {
                 volume_down: HotkeyBinding::parse("Shift+Left").expect("binding"),
                 ..Default::default()

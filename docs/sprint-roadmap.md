@@ -26,6 +26,7 @@
 | 6 | HDR / multi-monitor overlay fallback (Tier 2) | Overlay completes range below driver gamma floor (single-monitor verified; HDR-on/multi-monitor hardware rows deferred to Sprint 8) |
 | 7 | Tray icon + fading OSD HUD | Mouse-usable tray UI; visual 100%→200% warning state |
 | 8 | Hardening + v0.1.0 release | Device-change/sleep-wake handled; signed-off test matrix; GitHub Release `.exe` |
+| 8.1 | Start-on-startup setting (v0.1.1) | HKCU Run toggle verified on/off via tray + registry |
 
 ---
 
@@ -162,6 +163,16 @@
 - [x] Version `0.1.0` (already set), tag `v0.1.0`, GitHub Release with `DimmerSound.exe` + SHA-256 checksum in notes (see `docs/release.md`); SmartScreen/unsigned caveat in notes.
 
 **DoD:** release asset downloadable and smoke-verified from a fresh temp folder ✅ (second-machine run still welcome post-release); README accurate ✅.
+
+## Sprint 8.1 — Start-on-startup setting ✅ (v0.1.1)
+
+**Goal:** Optional launch at sign-in via the standard per-user Run key.
+
+**In scope**
+- [x] `start_on_startup` config key (default off), reconciled into `HKCU\...\Run` (`DimmerSound` = quoted exe path) at every startup; tray-menu toggle with checkmark, persisted to config, live-applied (ADR-018).
+- [x] Verified by owner: tray toggle on → registry value present + config `true` in log; toggle off→on again both logged; final state left **on** at owner's request. Actual sign-in launch not reboot-tested (registry mechanism is the standard Run key; value verified).
+
+**DoD:** toggle on/off proven via tray + registry query ✅; shipped as v0.1.1.
 
 ---
 

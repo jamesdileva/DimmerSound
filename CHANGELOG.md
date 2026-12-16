@@ -3,6 +3,12 @@
 All notable changes to DimmerSound are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versioning is SemVer.
 
+## [0.1.1] — 2026-12-15
+
+### Added
+
+- **Start-on-startup setting** (`start_on_startup` in `config.toml`, tray-menu toggle with checkmark): registers the exe in the per-user `HKCU\...\Run` key so DimmerSound launches at sign-in. Config is the source of truth and is reconciled (self-healing if the exe moves) at every startup. Off by default.
+
 ## [0.1.0] — 2026-12-15
 
 First public release: sub-zero screen dimming + 200% volume boost in one portable Windows tray app.

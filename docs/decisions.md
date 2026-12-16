@@ -117,6 +117,13 @@ mark superseded entries instead.
 - **Measured actuals (vs architecture targets):** exe 353,792 bytes (< 600 KB ✓); idle private memory 2.0 MB (working set 13.7 MB incl. shared Windows DLL pages) vs <5 MB aspiration — private is the honest comparator and passes; idle CPU 0.00% (one core, 10 s sample); boosting (VB pipeline, silent cable) ~0.94% of one core.
 - **Release:** `v0.1.0` tagged from the Sprint 8 commit; GitHub Release carries `DimmerSound.exe` + SHA-256 in notes. Unsigned-exe SmartScreen caveat in notes. Deferred rows carried to post-1.0: HDR-on toggle pass, multi-monitor hardware pass, sleep/wake cycle, VB 44.1↔48 kHz rig, under-load check, read-only-dir launch — none block v0.1.0 because every one is either same-code-path-verified or hardware-gated, and the app fails safe (gamma/overlay/session restore) on each.
 
+## ADR-018 — Start-on-startup via HKCU Run key, config as source of truth (Sprint 8.1, v0.1.1)
+
+- **Status:** Accepted (Sprint 8.1, 2026-12-15)
+- **Context:** Requested post-v0.1.0 setting to launch DimmerSound at sign-in.
+- **Decision:** Standard per-user autostart: value `DimmerSound` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` containing the quoted exe path. No admin, no scheduled task, no service. `start_on_startup` (default false) in `config.toml` is the source of truth: applied at every startup (self-heals registry to the current exe path, deletes the value when off) and toggled live from the tray menu (checkmark, persisted to config). Registry failures log a warning and never block startup or the toggle reverts in the tray path.
+- **Consequences:** Moving/deleting the exe while enabled leaves a stale Run value until next launch reconciles it (launching from the new location rewrites it; deleting the value manually is also respected until config is re-applied at next launch — config wins by design, documented here).
+
 ## ADR-016 — Sprint 7: tray/OSD architecture, windowed subsystem, file logging
 
 - **Status:** Accepted (Sprint 7, 2026-12-15)

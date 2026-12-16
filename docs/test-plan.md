@@ -48,6 +48,7 @@ Unit-testable logic (add tests with the code, Sprint 1+):
 - [x] Right-click menu: Volume ±/Brightness ± actions take effect, routing toggle flips mode (tooltip + log confirm, loopback pipeline verified capturing music after toggle), Panic reset and Exit work (clean exit logged, icon removed).
 - [x] Double-click tray icon pops the OSD with current values.
 - [x] Windowed subsystem: no console window; `dimmersound.log` beside exe records startup/hotkeys/pipelines; `--version` verified via log in CI.
+- [x] Start-on-startup (Sprint 8.1, owner tray toggles): on → `HKCU\...\Run` value `DimmerSound = "<exe path>"` present + config `start_on_startup = true` + log line; off → value deleted + config `false`; on again final state left on at owner's request. Actual sign-in launch after reboot not exercised (standard Run-key mechanism; value verified).
 
 ### Lifecycle / config
 - [x] Second launch while running (Sprint 2 driven test): mutex declines it (`already running`), first instance keeps running.

@@ -36,6 +36,7 @@ const MENU_VOL_UP: usize = 1003;
 const MENU_VOL_DOWN: usize = 1004;
 const MENU_PANIC: usize = 1005;
 const MENU_TOGGLE_ROUTING: usize = 1006;
+const MENU_TOGGLE_AUTOSTART: usize = 1008;
 const MENU_EXIT: usize = 1007;
 
 // Re-exported for the main loop's menu handling.
@@ -45,6 +46,7 @@ pub const MENU_ID_VOL_UP: usize = MENU_VOL_UP;
 pub const MENU_ID_VOL_DOWN: usize = MENU_VOL_DOWN;
 pub const MENU_ID_PANIC: usize = MENU_PANIC;
 pub const MENU_ID_TOGGLE_ROUTING: usize = MENU_TOGGLE_ROUTING;
+pub const MENU_ID_TOGGLE_AUTOSTART: usize = MENU_TOGGLE_AUTOSTART;
 pub const MENU_ID_EXIT: usize = MENU_EXIT;
 
 fn err_text(e: &windows::core::Error) -> String {
@@ -285,6 +287,7 @@ pub fn show_tray_menu(
     brightness_pct: u32,
     volume_pct: u32,
     routing_mode: &str,
+    start_on_startup: bool,
 ) -> usize {
     // SAFETY: menu handle owned locally; destroyed before return.
     let menu: HMENU = match unsafe { CreatePopupMenu() } {
@@ -318,6 +321,19 @@ pub fn show_tray_menu(
         MF_STRING,
         MENU_TOGGLE_ROUTING,
         &format!("Routing: {routing_mode} (toggle)"),
+    );
+    append(
+        MF_STRING
+            | if start_on_startup {
+                windows::Win32::UI::WindowsAndMessaging::MF_CHECKED
+            } else {
+                MF_STRING
+            },
+        MENU_TOGGLE_AUTOSTART,
+        &format!(
+            "Start on startup: {}",
+            if start_on_startup { "On" } else { "Off" }
+        ),
     );
     append(MF_STRING, MENU_PANIC, "Panic reset (Ctrl+Alt+Home)");
     append(MF_SEPARATOR, 0, "");

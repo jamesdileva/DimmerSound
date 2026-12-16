@@ -19,6 +19,7 @@ Source of truth for *what* the product must do. Technical *how* lives in
 | FR-10 | Single instance: second launch does not spawn a competing controller | 2 |
 | FR-11 | Tray icon + fading OSD HUD; OSD warns visually above 100% volume (Sprint 7: menu steppers/routing toggle/exit, dynamic tooltip, double-click OSD; windowed subsystem + `dimmersound.log`) | 7 ✅ |
 | FR-12 | Global hotkeys: `Alt+↑/↓` brightness, `Ctrl+Alt+↑/↓` volume, `Ctrl+Alt+Home` reset | 1–2 |
+| FR-13 | Optional start-on-startup (`start_on_startup` config + tray toggle; HKCU Run key, config reconciled at startup) | 8.1 ✅ |
 
 ## Non-functional requirements
 
@@ -42,7 +43,7 @@ Source of truth for *what* the product must do. Technical *how* lives in
 
 ## Success criteria (v0.1.0)
 
-- [ ] All FR-1…FR-12 demonstrable on the dev machine (Win11, SDR + HDR modes).
+- [ ] All FR-1…FR-13 demonstrable on the dev machine (Win11, SDR + HDR modes).
 - [ ] No pitch-black lockout path exists: floor, panic hotkey, Drop restore all tested.
 - [ ] No feedback/crackle at 200% on test audio (quiet dialogue + loud peaks).
 - [ ] `cargo fmt/clippy/test/build --release` green locally and in CI.

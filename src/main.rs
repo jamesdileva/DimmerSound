@@ -65,6 +65,7 @@ macro_rules! logln {
 
 mod audio;
 mod audio_boost;
+mod autostart;
 mod config;
 mod dimmer;
 mod osd;
@@ -392,6 +393,23 @@ fn main() {
         }
     }
 
+    // Reconcile the HKCU Run value with config (self-heals moved exe paths).
+    match std::env::current_exe() {
+        Ok(exe_path) => match autostart::apply_setting(cfg.start_on_startup, &exe_path) {
+            Ok(()) => logln!(
+                "autostart: {} ({})",
+                if cfg.start_on_startup {
+                    "enabled"
+                } else {
+                    "disabled"
+                },
+                exe_path.display()
+            ),
+            Err(e) => logln!("warning: autostart apply failed: {e}"),
+        },
+        Err(e) => logln!("warning: could not resolve exe path for autostart: {e}"),
+    }
+
     let mut dimmer = GammaDimmer::new();
     // Apply persisted brightness (if the driver rejects it, current_pct
     // honestly stays at 100% and we sync config back to that).
@@ -501,6 +519,7 @@ fn main() {
                     dimmer.current_pct(),
                     target_volume_pct,
                     cfg.routing_mode.as_str(),
+                    cfg.start_on_startup,
                 );
                 match selected {
                     tray::MENU_ID_BRIGHT_UP => {
@@ -621,6 +640,32 @@ fn main() {
                             target_volume_pct,
                             cfg.routing_mode.as_str(),
                         );
+                    }
+                    tray::MENU_ID_TOGGLE_AUTOSTART => {
+                        let new_value = !cfg.start_on_startup;
+                        match std::env::current_exe() {
+                            Ok(exe_path) => match autostart::apply_setting(new_value, &exe_path) {
+                                Ok(()) => {
+                                    cfg.start_on_startup = new_value;
+                                    persist_config(
+                                        &config_path,
+                                        &mut cfg,
+                                        &dimmer,
+                                        target_volume_pct,
+                                    );
+                                    logln!(
+                                        "start_on_startup -> {} (registry updated)",
+                                        cfg.start_on_startup
+                                    );
+                                }
+                                Err(e) => logln!(
+                                    "warning: autostart toggle failed: {e} (setting unchanged)"
+                                ),
+                            },
+                            Err(e) => {
+                                logln!("warning: could not resolve exe path for autostart: {e}")
+                            }
+                        }
                     }
                     tray::MENU_ID_EXIT => {
                         logln!("exit requested (tray menu)");
