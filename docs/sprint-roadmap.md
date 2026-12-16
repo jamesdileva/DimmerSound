@@ -62,17 +62,17 @@
 
 > **Measured driver limit (ADR-007):** the dev machine's driver rejects linear gamma ramps with scale <0.50 (`SetDeviceGammaRamp` → FALSE, Win32 error 0) — reproducible in isolation, direction-independent. Effective Tier 1 range on this machine is therefore **65%–100% slider (0.50–1.00 luminance scale)**; app state reports the last *applied* % on rejection. Partial range accepted by owner; full-range/HDR completion remains Sprint 6 (overlay). Kill-mid-dim recovery: relaunch + `Ctrl+Alt+Home` forces identity (`Drop` cannot run on hard kill — documented in code/test plan).
 
-## Sprint 2 — Native volume + config + single-instance
+## Sprint 2 — Native volume + config + single-instance ✅
 
 **Goal:** 0–100% volume feels native; settings survive restart; double-launch is harmless.
 
 **In scope**
-- `IAudioEndpointVolume` for 0–100% (`Ctrl+Alt+↑/↓`), worker sleeps at 0% CPU ≤100% (per `architecture.md` §3.2 State A).
-- `config.toml` beside the exe (fallback `%APPDATA%\DimmerSound\` if exe dir is read-only — see requirements NFR-6): last brightness/volume, routing mode, hotkeys.
-- Single-instance named mutex (`Local\DimmerSoundSingleton`); second launch focuses/exits gracefully.
-- Unit tests: volume clamp 0/200, hotkey id mapping.
+- [x] `IAudioEndpointVolume` for 0–100% (`Ctrl+Alt+↑/↓`, 5% steps). No audio worker exists yet (the ≤100% sleeping worker of `architecture.md` §3.2 State A arrives with the Sprint 4 boost pipeline; until then ≤100% is native-only by construction).
+- [x] `config.toml` beside the exe (fallback `%APPDATA%\DimmerSound\` if exe dir is read-only — see NFR-6; writability probed): last brightness/volume, routing mode, remappable hotkeys. Hand-rolled flat-schema parser, no new crates (ADR-008). Invalid entries fall back to defaults with warnings.
+- [x] Single-instance named mutex (`Local\DimmerSoundSingleton`); second launch exits immediately (focusing the existing instance needs the Sprint 7 tray).
+- [x] Unit tests: native volume clamp/step (incl. >100% never reaching endpoint), config parse/serialize round-trip, bindings, path resolution (21 tests total).
 
-**DoD:** restart keeps values; launching twice spawns one process; volume keys unchanged when app closed ≤100%.
+**DoD:** driven verification ✅ — fresh run created default config; brightness→85% + volume→90% persisted and re-applied on relaunch; second instance exited via mutex while the first kept running; panic reset restored/persisted 100%/100%; clean-exit gamma restore held. Note: this test changes then restores system volume (90%→100%).
 
 ## Sprint 3 — Audio spike: Process Loopback validation ⚠️ decision gate
 

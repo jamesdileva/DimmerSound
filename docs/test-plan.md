@@ -31,7 +31,7 @@ Unit-testable logic (add tests with the code, Sprint 1+):
 - [ ] Fullscreen game/DirectX: dimming visible (Tier 1) or documented limitation (Tier 2).
 
 ### Audio
-- [ ] ≤100%: native volume keys behaviour unchanged; Task Manager shows ~0% CPU for DimmerSound.
+- [x] ≤100% (Sprint 2): `Ctrl+Alt+↓/↑` set the native endpoint (driven test: 100→90% logged `(native endpoint)`). Idle-CPU spot-check deferred to Sprint 8 (no worker thread exists until Sprint 4).
 - [ ] 101–200%: quiet dialogue boosts cleanly; loud peaks compress (no digital crackle).
 - [ ] No echo/feedback screech in either routing mode; own process excluded from capture.
 - [ ] Sample-rate mismatch rig: cable 44.1 kHz vs output 48 kHz (VB mode) plays at correct pitch.
@@ -41,9 +41,9 @@ Unit-testable logic (add tests with the code, Sprint 1+):
 - [ ] Returning to ≤100%: boost worker exits, hardware volume control responsive.
 
 ### Lifecycle / config
-- [ ] Second launch while running: single instance (no duplicate tray/process controllers).
-- [ ] Restart: brightness/volume/mode restored from `config.toml`.
-- [ ] Read-only exe folder: config falls back to `%APPDATA%\DimmerSound\`.
+- [x] Second launch while running (Sprint 2 driven test): mutex declines it (`already running`), first instance keeps running.
+- [x] Restart (Sprint 2 driven test): brightness 85% + volume 90% re-applied from `config.toml` on relaunch; routing mode persists (acted on from Sprint 4/5).
+- [ ] Read-only exe folder: config falls back to `%APPDATA%\DimmerSound\` — path-resolution logic unit-tested (Sprint 2); real read-only-dir run still to do manually.
 - [x] Kill process mid-dim (Sprint 1 definition): `Drop` cannot run on hard kill; next launch capturing ramps may see the dimmed ramp — recover by relaunch + `Ctrl+Alt+Home`, which forces identity 100% and re-baselines (ADR-007). Tray exit (Sprint 7) removes the console-close kill path.
 
 ## Performance spot-checks (Sprint 8, record actuals in WORKLOG)

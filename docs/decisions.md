@@ -48,3 +48,17 @@ mark superseded entries instead.
 - **Context:** Driven-hotkey testing found `SetDeviceGammaRamp` succeeds down to 65% slider (scale ≈0.50) then returns FALSE (Win32 error 0) for every lower linear ramp. A standalone probe reproduced it exactly: linear scales 1.00→0.50 accepted, 0.45→0.00 rejected, in both directions, exponent or linear, with identity resets between. Power-curve ramps with endpoint 65535 are accepted at any midtone darkness, but leave whites at full brightness (not true dimming) — rejected as the mechanism.
 - **Decision:** (1) Tier 1 reports the last *applied* percentage — on total rejection `current_pct` does not advance, so UI/logs never claim dimming that did not happen. (2) The 15% code floor/clamp remains (it governs requests and machines whose drivers accept deeper ramps). (3) Full-range dimming below a driver floor, and dimming where gamma is HDR-locked entirely, remains the Sprint 6 overlay's job; Sprint 6 scope may be descoped at its planning if HDR testing shows Tier 1 suffices.
 - **Consequences:** Effective Tier 1 range on the dev machine is 65%–100% slider (0.50–1.00 scale). Panic-reset forces identity (100%), which every tested driver accepts.
+
+## ADR-008 — Config: hand-rolled flat-schema parser, no new crates (Sprint 2)
+
+- **Status:** Accepted (Sprint 2, 2026-12-15)
+- **Context:** AGENTS.md forbids new crates without an ADR note. Options were `serde`+`toml` (idiomatic, but adds dependency weight against the <600 KB target for a 9-key schema) vs a small parser for exactly our schema.
+- **Decision:** Hand-rolled parser/serializer for a flat `key = value` subset (comments `#`, quoted or bare values). Sections/arrays/dotted keys are unsupported by design. Invalid lines/values warn and fall back to defaults; unknown keys are ignored with a warning. Save is a plain write (not atomic): the file is tiny, loads tolerate corruption by falling back to defaults, and `MoveFileEx` atomic-replace can be added later if corruption is ever observed.
+- **Consequences:** `config.toml` must stay flat; if the schema ever grows sections/nesting, revisit this ADR and adopt `serde`/`toml` properly. Exe-dir writability is probed with a create/delete sentinel; fallback is `%APPDATA%\DimmerSound\config.toml` (NFR-6).
+
+## ADR-009 — Single instance: named mutex, second launch exits (Sprint 2)
+
+- **Status:** Accepted (Sprint 2, 2026-12-15)
+- **Context:** Two running instances would fight over gamma ramps, endpoint volume, hotkeys, and `config.toml`.
+- **Decision:** `CreateMutexW("Local\\DimmerSoundSingleton")` at startup, before COM/config application; handle kept for process lifetime. A second launch detects `ERROR_ALREADY_EXISTS` and exits immediately with a log line. Focusing/signalling the existing instance is deferred to the Sprint 7 tray.
+- **Consequences:** `Local\` namespace scopes the mutex to the logon session (per-user, same-user double-click is the case that matters). Mutex creation failure warns and continues unguarded rather than refusing to start.

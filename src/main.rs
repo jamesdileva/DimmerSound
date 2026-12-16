@@ -1,67 +1,127 @@
 //! DimmerSound — portable Windows sub-zero dimmer + 200% volume booster.
 //!
-//! Sprint 1: Tier 1 GPU-gamma dimmer on global hotkeys, with panic reset and
-//! clean-exit gamma restoration. See `docs/sprint-roadmap.md`.
+//! Sprint 2: gamma dimmer (Sprint 1) + native 0–100% volume hotkeys,
+//! persistent `config.toml` (settings + remappable hotkeys), and a
+//! single-instance mutex. See `docs/sprint-roadmap.md`.
 //!
 //! No `#![windows_subsystem = "windows"]` yet: the console stays visible so
-//! hotkey/gamma results are observable during manual testing. The switch to
-//! subsystem=windows lands with the tray icon in Sprint 7.
+//! hotkey/gamma/volume results are observable during manual testing. The
+//! switch to subsystem=windows lands with the tray icon in Sprint 7.
 
 mod audio;
+mod config;
 mod dimmer;
 
+use std::path::Path;
+
+use config::{Config, HotkeyBindings};
 use dimmer::{GammaDimmer, BRIGHTNESS_STEP_PCT};
+use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, VK_DOWN, VK_HOME, VK_Q,
-    VK_UP,
+    RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_NOREPEAT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetMessageW, TranslateMessage, MSG, WM_HOTKEY,
 };
 
-// Hotkey IDs. Sprint 2 adds volume IDs (10/11 reserved there); keep blocks
-// separated so IDs stay stable in logs.
+// Hotkey IDs (stable in logs). Sprint 4 adds boost-range volume handling on
+// the volume IDs; no new IDs needed there.
 const HK_BRIGHT_UP: i32 = 1;
 const HK_BRIGHT_DOWN: i32 = 2;
-const HK_PANIC_RESET: i32 = 3;
-const HK_EXIT: i32 = 4;
+const HK_VOL_UP: i32 = 3;
+const HK_VOL_DOWN: i32 = 4;
+const HK_PANIC_RESET: i32 = 5;
+const HK_EXIT: i32 = 6;
+
+const HOTKEY_IDS: [i32; 6] = [
+    HK_BRIGHT_UP,
+    HK_BRIGHT_DOWN,
+    HK_VOL_UP,
+    HK_VOL_DOWN,
+    HK_PANIC_RESET,
+    HK_EXIT,
+];
+
+/// Named mutex guarding against a second competing instance (FR-10).
+/// Second launch exits immediately until the Sprint 7 tray can focus the
+/// existing instance instead.
+const SINGLE_INSTANCE_MUTEX_NAME: &str = "Local\\DimmerSoundSingleton";
 
 fn print_help() {
-    println!("DimmerSound {} (Sprint 1)", env!("CARGO_PKG_VERSION"));
-    println!("Sub-zero dimming (15%-100%) via GPU gamma ramp. Hotkeys:");
+    let b = HotkeyBindings::default();
+    println!("DimmerSound {} (Sprint 2)", env!("CARGO_PKG_VERSION"));
+    println!("Sub-zero dimming (15%-100%) + native volume (0%-100%). Hotkeys (defaults, remappable in config.toml):");
     println!(
-        "  Alt+Up / Alt+Down     brightness up/down ({}% steps, floor 15%)",
-        BRIGHTNESS_STEP_PCT
+        "  {} / {}  brightness up/down ({}% steps, floor 15%)",
+        b.brightness_up, b.brightness_down, BRIGHTNESS_STEP_PCT
     );
-    println!("  Ctrl+Alt+Home         panic reset: 100% brightness + 100% native volume");
-    println!("  Ctrl+Alt+Q            clean exit (restores original gamma)");
+    println!(
+        "  {} / {}  volume up/down ({}% steps, native endpoint)",
+        b.volume_up,
+        b.volume_down,
+        audio::VOLUME_STEP_PCT
+    );
+    println!(
+        "  {}         panic reset: 100% brightness + 100% native volume",
+        b.panic_reset
+    );
+    println!(
+        "  {}            clean exit (restores original gamma, saves config)",
+        b.exit
+    );
+    println!("Config: {}", config::default_config_path().display());
     println!("See docs/sprint-roadmap.md");
 }
 
-/// Register the Sprint 1 hotkeys on this thread's message queue
+/// Acquire the single-instance mutex. `Ok(Some(handle))` = we are the instance
+/// (keep the handle alive for the process lifetime); `Ok(None)` = another
+/// instance already holds it.
+fn acquire_single_instance() -> windows::core::Result<Option<HANDLE>> {
+    let mut wide: Vec<u16> = SINGLE_INSTANCE_MUTEX_NAME.encode_utf16().collect();
+    wide.push(0);
+    // SAFETY: `wide` is NUL-terminated and lives until after the call.
+    // A null security-attributes pointer inherits defaults; initial owner
+    // flag is false (we only need existence signalling, not thread ownership).
+    let handle = unsafe { CreateMutexW(None, false, windows::core::PCWSTR(wide.as_ptr())) }?;
+    // SAFETY: GetLastError reads thread-local state set by the call directly
+    // above; no other Win32 call intervenes, so this still describes it.
+    // CreateMutexW succeeds even when the mutex already exists and reports
+    // that case solely via ERROR_ALREADY_EXISTS.
+    let already_exists = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+    if already_exists {
+        let _ = unsafe { CloseHandle(handle) };
+        Ok(None)
+    } else {
+        Ok(Some(handle))
+    }
+}
+
+/// Register all configured hotkeys on this thread's message queue
 /// (`None` HWND = thread hotkeys, delivered as `WM_HOTKEY` to `GetMessageW`).
-/// Returns `false` if any registration failed (already taken by another app).
-fn register_hotkeys() -> bool {
-    // SAFETY: pure registration calls; no pointers are dereferenced. A `None`
-    // window handle is the documented thread-queue form of RegisterHotKey.
-    let registrations = [
-        (HK_BRIGHT_UP, MOD_ALT | MOD_NOREPEAT, VK_UP),
-        (HK_BRIGHT_DOWN, MOD_ALT | MOD_NOREPEAT, VK_DOWN),
-        (
-            HK_PANIC_RESET,
-            MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
-            VK_HOME,
-        ),
-        (HK_EXIT, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_Q),
+fn register_hotkeys(bindings: &HotkeyBindings) -> bool {
+    let registrations: [(i32, &config::HotkeyBinding); 6] = [
+        (HK_BRIGHT_UP, &bindings.brightness_up),
+        (HK_BRIGHT_DOWN, &bindings.brightness_down),
+        (HK_VOL_UP, &bindings.volume_up),
+        (HK_VOL_DOWN, &bindings.volume_down),
+        (HK_PANIC_RESET, &bindings.panic_reset),
+        (HK_EXIT, &bindings.exit),
     ];
     let mut all_ok = true;
-    for (id, modifiers, vk) in registrations {
-        match unsafe { RegisterHotKey(None, id, modifiers, vk.0 as u32) } {
+    for (id, binding) in registrations {
+        let modifiers = HOT_KEY_MODIFIERS(binding.modifiers | MOD_NOREPEAT.0);
+        // SAFETY: pure registration call; no pointers are dereferenced. A
+        // `None` window handle is the documented thread-queue form.
+        match unsafe { RegisterHotKey(None, id, modifiers, binding.vk) } {
             Ok(()) => {}
             Err(err) => {
                 all_ok = false;
-                println!("warning: RegisterHotKey id={id} vk={} failed: {err}", vk.0);
+                println!(
+                    "warning: RegisterHotKey id={id} ({binding}) failed: {err} \
+                     (already in use by another app?)"
+                );
             }
         }
     }
@@ -71,8 +131,17 @@ fn register_hotkeys() -> bool {
 fn unregister_hotkeys() {
     // SAFETY: IDs are the ones registered above on this thread; unregistering
     // an unregistered ID simply fails harmlessly, hence `let _`.
-    for id in [HK_BRIGHT_UP, HK_BRIGHT_DOWN, HK_PANIC_RESET, HK_EXIT] {
+    for id in HOTKEY_IDS {
         let _ = unsafe { UnregisterHotKey(None, id) };
+    }
+}
+
+/// Persist brightness (last applied) + volume into `config`, writing the file.
+fn persist_config(path: &Path, config: &mut Config, dimmer: &GammaDimmer, volume_pct: u32) {
+    config.brightness_pct = dimmer.current_pct();
+    config.volume_pct = volume_pct;
+    if let Err(e) = config::save_config_file(path, config) {
+        println!("warning: could not save config {}: {e}", path.display());
     }
 }
 
@@ -92,6 +161,24 @@ fn apply_brightness(dimmer: &mut GammaDimmer, next_pct: u32) {
     }
 }
 
+/// Set native endpoint volume; returns the effective percentage (unchanged
+/// on failure, so internal state tracks the endpoint, not the request).
+fn apply_native_volume(current_pct: u32, next_pct: u32) -> u32 {
+    let next_pct = audio::clamp_native_volume_pct(next_pct);
+    match audio::set_native_endpoint_volume(audio::volume_scalar_from_pct(next_pct)) {
+        Ok(()) => {
+            println!("volume: {next_pct}% (native endpoint)");
+            next_pct
+        }
+        Err(err) => {
+            println!(
+                "warning: setting volume {next_pct}% failed: {err} (staying at {current_pct}%)"
+            );
+            current_pct
+        }
+    }
+}
+
 fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("--version") | Some("-V") => {
@@ -105,23 +192,73 @@ fn main() {
         _ => {}
     }
 
-    // COM is needed for the native-volume call on the panic-reset path.
-    // Every handler below runs on this thread, so one init covers all of it.
+    // Single instance first: a second launch must not re-apply config,
+    // fight over gamma/volume, or overwrite the config file.
+    let instance_mutex: HANDLE = match acquire_single_instance() {
+        Ok(Some(handle)) => handle,
+        Ok(None) => {
+            println!("DimmerSound is already running; exiting (single-instance mutex '{SINGLE_INSTANCE_MUTEX_NAME}').");
+            return;
+        }
+        Err(err) => {
+            println!(
+                "warning: could not create single-instance mutex ({err}); continuing without it"
+            );
+            HANDLE::default()
+        }
+    };
+
+    // COM is needed for native endpoint volume. Every handler below runs on
+    // this thread, so one init covers all of it.
     let com_hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     let com_initialized = com_hr.is_ok();
     if !com_initialized {
         println!(
-            "warning: CoInitializeEx failed (0x{:08X}); native volume reset may be unavailable",
+            "warning: CoInitializeEx failed (0x{:08X}); native volume control may be unavailable",
             com_hr.0 as u32
         );
     }
 
+    let config_path = config::default_config_path();
+    let (mut cfg, warnings, existed) = config::load_config_file(&config_path);
+    for warning in &warnings {
+        println!("config warning: {warning}");
+    }
+    if existed {
+        println!("config: {}", config_path.display());
+    } else {
+        match config::save_config_file(&config_path, &cfg) {
+            Ok(()) => println!("config: created default at {}", config_path.display()),
+            Err(e) => {
+                println!(
+                    "warning: could not create config {}: {e} (continuing with defaults)",
+                    config_path.display()
+                )
+            }
+        }
+    }
+
     let mut dimmer = GammaDimmer::new();
-    let hotkeys_ok = register_hotkeys();
+    // Apply persisted brightness (if the driver rejects it, current_pct
+    // honestly stays at 100% and we sync config back to that).
+    if cfg.brightness_pct != dimmer::MAX_BRIGHTNESS_PCT {
+        apply_brightness(&mut dimmer, cfg.brightness_pct);
+        cfg.brightness_pct = dimmer.current_pct();
+    }
+    // Apply persisted native volume so endpoint and internal state agree.
+    let mut target_volume_pct = apply_native_volume(cfg.volume_pct, cfg.volume_pct);
+    cfg.volume_pct = target_volume_pct;
+
+    let hotkeys_ok = register_hotkeys(&cfg.hotkeys);
     if !hotkeys_ok {
         println!("warning: some hotkeys could not be registered (see above); continuing anyway");
     }
-    println!("DimmerSound running. Alt+Up/Down = brightness, Ctrl+Alt+Home = panic reset, Ctrl+Alt+Q = clean exit.");
+    let b = &cfg.hotkeys;
+    println!("DimmerSound running (config {}):", config_path.display());
+    println!(
+        "  {} / {} brightness | {} / {} volume | {} panic reset | {} exit",
+        b.brightness_up, b.brightness_down, b.volume_up, b.volume_down, b.panic_reset, b.exit
+    );
 
     let mut msg = MSG::default();
     let mut exit_requested = false;
@@ -138,6 +275,7 @@ fn main() {
                     let next =
                         dimmer::step_brightness(dimmer.current_pct(), BRIGHTNESS_STEP_PCT as i32);
                     apply_brightness(&mut dimmer, next);
+                    persist_config(&config_path, &mut cfg, &dimmer, target_volume_pct);
                 }
                 HK_BRIGHT_DOWN => {
                     let next = dimmer::step_brightness(
@@ -145,16 +283,37 @@ fn main() {
                         -(BRIGHTNESS_STEP_PCT as i32),
                     );
                     apply_brightness(&mut dimmer, next);
+                    persist_config(&config_path, &mut cfg, &dimmer, target_volume_pct);
+                }
+                HK_VOL_UP => {
+                    let next = audio::step_native_volume_pct(
+                        target_volume_pct,
+                        audio::VOLUME_STEP_PCT as i32,
+                    );
+                    target_volume_pct = apply_native_volume(target_volume_pct, next);
+                    persist_config(&config_path, &mut cfg, &dimmer, target_volume_pct);
+                }
+                HK_VOL_DOWN => {
+                    let next = audio::step_native_volume_pct(
+                        target_volume_pct,
+                        -(audio::VOLUME_STEP_PCT as i32),
+                    );
+                    target_volume_pct = apply_native_volume(target_volume_pct, next);
+                    persist_config(&config_path, &mut cfg, &dimmer, target_volume_pct);
                 }
                 HK_PANIC_RESET => {
                     let gamma_ok = dimmer.reset_to_full();
                     let volume_ok = audio::reset_native_volume_to_full().is_ok();
+                    if volume_ok {
+                        target_volume_pct = audio::MAX_NATIVE_VOLUME_PCT;
+                    }
                     println!(
                         "PANIC RESET: brightness 100% (gamma_ok={gamma_ok}), native volume 100% (ok={volume_ok})"
                     );
+                    persist_config(&config_path, &mut cfg, &dimmer, target_volume_pct);
                 }
                 HK_EXIT => {
-                    println!("exit requested (Ctrl+Alt+Q)");
+                    println!("exit requested ({})", cfg.hotkeys.exit);
                     exit_requested = true;
                 }
                 _ => {}
@@ -167,6 +326,15 @@ fn main() {
         }
     }
 
+    // Persist final state (brightness = currently applied dim level; gamma
+    // itself is restored below, and re-applied from config on next launch).
+    println!(
+        "saving config to {} (brightness {}%, volume {}%)",
+        config_path.display(),
+        dimmer.current_pct(),
+        target_volume_pct
+    );
+    persist_config(&config_path, &mut cfg, &dimmer, target_volume_pct);
     unregister_hotkeys();
 
     // Deterministic clean-exit order: restore gamma while COM is still up,
@@ -176,6 +344,9 @@ fn main() {
     println!("gamma restored on exit: {restored}");
     drop(dimmer);
 
+    if !instance_mutex.is_invalid() {
+        let _ = unsafe { CloseHandle(instance_mutex) };
+    }
     if com_initialized {
         unsafe { CoUninitialize() };
     }
