@@ -201,6 +201,23 @@ impl GammaDimmer {
             .map(|(name, s)| (name.clone(), (s.gamma_scale, s.overlay_alpha)))
             .collect();
         let rects: HashMap<String, RECT> = overlay::monitor_rects().into_iter().collect();
+        // Stale-monitor cleanup (Sprint 8): destroy overlays for monitors
+        // no longer present so removed displays don't keep hidden windows.
+        if !rects.is_empty() {
+            let stale: Vec<String> = self
+                .monitors
+                .keys()
+                .filter(|name| !rects.contains_key(name.as_str()))
+                .cloned()
+                .collect();
+            for name in stale {
+                if let Some(mut state) = self.monitors.remove(&name) {
+                    if let Some(mut overlay) = state.overlay.take() {
+                        overlay.destroy();
+                    }
+                }
+            }
+        }
 
         self.last_monitor_count = 0;
         self.last_error = None;

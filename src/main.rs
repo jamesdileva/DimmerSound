@@ -24,6 +24,18 @@ pub fn log_msg(args: std::fmt::Arguments<'_>) {
         secs % 60
     );
     let _guard = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Rotate once per process at startup-of-logging: keep the log bounded.
+    static ROTATED: std::sync::Once = std::sync::Once::new();
+    ROTATED.call_once(|| {
+        let path = log_file_path();
+        if let Ok(meta) = std::fs::metadata(path) {
+            if meta.len() > 1_000_000 {
+                let old = path.with_extension("log.old");
+                let _ = std::fs::remove_file(&old);
+                let _ = std::fs::rename(path, &old);
+            }
+        }
+    });
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)

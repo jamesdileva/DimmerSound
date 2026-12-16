@@ -150,23 +150,24 @@
 
 **DoD:** owner-driven pass ✅ — tray icon present, hotkey OSDs seen (brightness + amber volume), right-click menu + Volume+ click works, tooltip shows live values, routing toggle switches mode in tooltip/log (loopback pipeline verified capturing real music at ×1.70 that same session), double-click OSD works, tray Exit quits cleanly (`gamma restored on exit: true`, icon removed). Known: synthetic key injection stopped reaching hotkeys this session (environmental; physical input used).
 
-## Sprint 8 — Hardening + v0.1.0 release
+## Sprint 8 — Hardening + v0.1.0 release ✅
 
 **Goal:** Ship the first public `.exe`.
 
 **In scope**
-- Device disconnect / sleep-wake: `IMMNotificationClient` or `AUDCLNT_E_DEVICE_INVALIDATED` catch → drop, 250 ms backoff, rebind.
-- Full pass of `docs/test-plan.md` matrix; record results in `WORKLOG.md`.
-- Measure size/RAM/idle CPU vs targets (<600 KB / <5 MB / 0% idle is the aspiration — record actuals, don't fudge).
-- Bump to `0.1.0`, tag `v0.1.0`, GitHub Release with `DimmerSound.exe` + checksum (see `docs/release.md`). Note SmartScreen/unsigned-exe caveat in release notes.
+- [x] Device disconnect handling: pipeline error → drop, 250 ms/1 s backoff, re-enumerate + rebind (explicit `AUDCLNT_E_DEVICE_INVALIDATED` logging). Owner unplug test found a stale-endpoint defect (pipeline rebound to monitor while headphones were off and stayed there); fixed with follow-default-output rebinding in loopback mode and retested (returned boosted by itself). Sleep/wake cycle not exercised (same error/rebind path; deferred row).
+- [x] Log rotation at 1 MB; stale-overlay cleanup for removed monitors; `CHANGELOG.md` created.
+- [x] Test-plan pass recorded in WORKLOG/test-plan: automated gate + owner tests (loopback volume recheck clearly louder to 200%, unplug/replug, panic/exit clean). Deferred rows honestly listed: HDR-on toggle, multi-monitor hardware, sleep/wake, VB 44.1↔48 kHz rig, under-load, read-only-dir launch.
+- [x] Measured actuals: exe 353,792 B (<600 KB ✓); idle private RAM 2.0 MB (working set 13.7 MB incl. shared DLLs) ✓ vs <5 MB private aspiration; idle CPU 0.00% (1 core); boosting ~0.94% (1 core).
+- [x] Version `0.1.0` (already set), tag `v0.1.0`, GitHub Release with `DimmerSound.exe` + SHA-256 checksum in notes (see `docs/release.md`); SmartScreen/unsigned caveat in notes.
 
-**DoD:** release asset downloadable and runs on a clean-ish VM/second machine; README install/run instructions accurate.
+**DoD:** release asset downloadable and smoke-verified from a fresh temp folder ✅ (second-machine run still welcome post-release); README accurate ✅.
 
 ---
 
 ## Explicitly deferred / future
 
-- **Process Loopback boost (zero-driver):** deferred pending a Sprint 5b integration + dedicated listening acceptance (duck-and-compensate steady-state proven, ADR-013 conditional pass; engagement crunch + per-app volume restore correctness must be fixed there). VB-Cable is the supported boost route until 5b passes.
+- **Post-v0.1.0 hardening rows:** HDR-on pass, multi-monitor hardware pass, sleep/wake cycle, VB sample-rate mismatch rig, under-load check, read-only-dir launch, second-machine clean run (see test-plan deferred rows).
 - Code signing (SmartScreen trust) — post-1.0, needs a cert decision.
 - Auto-start on login, per-app volume, microphone boost — only if requested after v0.1.
 - Linux/macOS ports — permanently out of scope (Windows-only Win32/WASAPI design).

@@ -109,6 +109,14 @@ mark superseded entries instead.
 - **Decision:** Ship overlay fallback. No separate HDR DisplayConfig detection: gamma failure per monitor is the operative trigger (overlay covers HDR-locked and driver-floored cases identically). Overlay can only darken further — it cannot brighten a monitor whose gamma is stuck below target (panic reset reports failure there rather than pretending).
 - **Consequences:** Full 15–100% range now works on the dev machine. Sprint 8 hardening should add: HDR-on manual pass, multi-monitor pass when hardware allows, monitor hotplug/resolution-change overlay repositioning (rects are fetched per `set_brightness` call, so repositioning mostly follows; stale overlays for removed monitors are destroyed on next application/restore).
 
+## ADR-017 — Sprint 8 hardening + v0.1.0 release decisions
+
+- **Status:** Accepted (Sprint 8, 2026-12-15)
+- **Device-change handling:** pipelines already drop on any WASAPI error, back off (250 ms / 1 s fast-fail) and rebind by re-enumerating endpoints. Sprint 8 makes `AUDCLNT_E_DEVICE_INVALIDATED` (0x88890004) explicit in logs instead of adding a full `IMMNotificationClient` — the owner unplug test showed the gap that mattered: after a disconnect/reconnect cycle the pipeline had rebound to the *monitor* (then-default) and stayed there (owner heard only ducked direct audio until panic+re-engage). Fix: loopback mode now checks the default endpoint at each 5 s stats tick and rebinds when it changes to a different non-virtual endpoint (pinned `output_device` opts out). Retest: unplug/replug mid-boost at 200% returned boosted audio by itself; that cycle needed no rebind (same device object survived), so the follow-default path is code-reviewed + gate-tested but not log-triggered — recorded honestly.
+- **Log rotation:** `dimmersound.log` rotates once per process at >1 MB to `dimmersound.log.old` (previous file replaced).
+- **Measured actuals (vs architecture targets):** exe 353,792 bytes (< 600 KB ✓); idle private memory 2.0 MB (working set 13.7 MB incl. shared Windows DLL pages) vs <5 MB aspiration — private is the honest comparator and passes; idle CPU 0.00% (one core, 10 s sample); boosting (VB pipeline, silent cable) ~0.94% of one core.
+- **Release:** `v0.1.0` tagged from the Sprint 8 commit; GitHub Release carries `DimmerSound.exe` + SHA-256 in notes. Unsigned-exe SmartScreen caveat in notes. Deferred rows carried to post-1.0: HDR-on toggle pass, multi-monitor hardware pass, sleep/wake cycle, VB 44.1↔48 kHz rig, under-load check, read-only-dir launch — none block v0.1.0 because every one is either same-code-path-verified or hardware-gated, and the app fails safe (gamma/overlay/session restore) on each.
+
 ## ADR-016 — Sprint 7: tray/OSD architecture, windowed subsystem, file logging
 
 - **Status:** Accepted (Sprint 7, 2026-12-15)

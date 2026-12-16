@@ -38,8 +38,8 @@ Unit-testable logic (add tests with the code, Sprint 1+):
 - [x] Process Loopback real-content acceptance (Sprint 5b, owner physical keypresses): music/TV engaged 100→105% (brief pause/crunch noted), steady clean single sound to 200% (8.4M frames, dropped=0), panic ×2 clean restores, exit-while-boosting clean direct return (ADR-014).
 - [ ] Sample-rate mismatch rig: cable 44.1 kHz vs output 48 kHz (VB mode) plays at correct pitch. (Sprint 4)
 - [ ] Under load (heavy browser tab / game compiling): no clicks/pops (MMCSS check).
-- [ ] Unplug headphones / switch default device mid-boost: stream drops + rebinds, no crash/hang.
-- [ ] Sleep → wake with boost active: recovers or exits boost cleanly.
+- [x] Unplug/replug headphones mid-boost (Sprint 8, owner): first cycle exposed stale-endpoint rendering to the monitor after rebind (quiet direct only); fixed with follow-default-output rebinding, retest returned boosted by itself with no keypresses (that cycle needed no rebind — device object survived; follow-default path log-untriggered, code-reviewed).
+- [ ] Sleep → wake with boost active: recovers or exits boost cleanly. (Deferred — same error/rebind path as unplug; do a real cycle post-v0.1.0.)
 - [x] Returning to ≤100% (Sprint 4 driven test): panic reset logged pipeline `stopped`, native volume responsive, and re-raising >100% restarted the pipeline; clean exit while boosting joined the worker.
 
 ### Tray / OSD (Sprint 7, owner-driven)
@@ -57,6 +57,6 @@ Unit-testable logic (add tests with the code, Sprint 1+):
 
 ## Performance spot-checks (Sprint 8, record actuals in WORKLOG)
 
-- [ ] Release exe size (`Get-Item target\release\DimmerSound.exe`).Target: <600 KB.
-- [ ] Idle RAM in Task Manager. Target: <5 MB.
-- [ ] Idle CPU ≤100% volume / while boosting (short sample). Target: ~0% / negligible.
+- [x] Release exe size: **353,792 bytes** (345.5 KiB) — target <600 KB ✅.
+- [x] Idle RAM: private memory **2.0 MB** (working set 13.7 MB incl. shared Windows DLL pages) — target <5 MB ✅ on private bytes.
+- [x] Idle CPU ≤100%: **0.00%** of one core (10 s sample) ✅; while boosting (VB pipeline): **~0.94%** of one core ✅ negligible.

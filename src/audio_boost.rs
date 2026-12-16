@@ -237,6 +237,11 @@ pub fn spawn_boost_worker(
                     // Normal exit: target dropped to ≤100% or shutdown.
                 }
                 Err(msg) => {
+                    if msg.contains("88890004") {
+                        // AUDCLNT_E_DEVICE_INVALIDATED: endpoint went away
+                        // (unplug/default switch/sleep). Drop + rebind next loop.
+                        logln!("boost pipeline: device invalidated - rebinding on retry");
+                    }
                     logln!("boost pipeline error: {msg}");
                     // Fast failures (e.g. cable unplugged/absent) retry
                     // slower to avoid log spam + hammering enumeration.
@@ -807,6 +812,9 @@ fn run_loopback_pipeline(state: &SharedAudioState, output_device: &str) -> Resul
             &default_device,
             &mut tracked,
             own_pid,
+            &enumerator,
+            &render_endpoint.name,
+            !output_device.is_empty(),
         );
         let _ = unsafe { capture_client.Stop() };
         let _ = unsafe { render_client.Stop() };
@@ -829,6 +837,9 @@ fn loopback_sample_loop(
     default_device: &IMMDevice,
     tracked: &mut Vec<TrackedSession>,
     own_pid: u32,
+    enumerator: &IMMDeviceEnumerator,
+    render_name: &str,
+    output_pinned: bool,
 ) -> Result<(), String> {
     let channels = CHANNELS as usize;
     let loop_started = Instant::now();
@@ -917,6 +928,22 @@ fn loopback_sample_loop(
             );
             recent_peak_comp = 0.0;
             last_report = Instant::now();
+            // Follow default-output changes (Sprint 8 hardening, found by
+            // unplug test): if the user replugged/switched devices, rebind
+            // so boosted audio lands on the current default again instead
+            // of staying on a stale endpoint. Pinned output_device opts out.
+            if !output_pinned {
+                if let Ok(default_dev) =
+                    unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eConsole) }
+                {
+                    let default_name = friendly_name(&default_dev);
+                    if default_name != render_name && !is_virtual_endpoint(&default_name) {
+                        return Err(format!(
+                            "default output changed '{render_name}' -> '{default_name}'; rebinding"
+                        ));
+                    }
+                }
+            }
         }
         if packet_frames == 0 {
             if last_reduck.elapsed() >= Duration::from_secs(1) {
