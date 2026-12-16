@@ -33,7 +33,7 @@ Unit-testable logic (add tests with the code, Sprint 1+):
 ### Audio
 - [x] ≤100% (Sprint 2): `Ctrl+Alt+↓/↑` set the native endpoint (driven test: 100→90% logged `(native endpoint)`). Idle-CPU spot-check deferred to Sprint 8 (no worker thread exists until Sprint 4).
 - [x] 101–200% pipeline (Sprint 4 driven test): external tone into `CABLE Input` → boost stats `gain=1.40x peak_recent=0.300` with 0 dropped frames; limiter bounds unit-tested (loud-peak behaviour by construction + listening check still worthwhile at Sprint 8).
-- [x] Process Loopback spikes (Sprint 3 + Sprint 5, archived branches): capture/render/self-exclusion proven; session mute/volume-zero silence the tap (ADR-010); duck-and-compensate measurements exact (RMS restored) but **echo audible on listening test** → gate failed, mode deferred indefinitely (ADR-012). VB route proved no echo/feedback in Sprint 4 driven test.
+- [x] Process Loopback spikes (Sprint 3 + Sprint 5, archived branches): capture/render/self-exclusion proven; session mute/volume-zero silence the tap (ADR-010); duck-and-compensate steady-state clean by measurement and two confirmatory listening runs (one clean tone; crunch only at engagement transitions — duck-before-start + gain ramp required in 5b) → **conditional pass**, dedicated real-content listening still required before shipping the mode (ADR-013). VB route proved no echo/feedback in Sprint 4 driven test.
 - [ ] Sample-rate mismatch rig: cable 44.1 kHz vs output 48 kHz (VB mode) plays at correct pitch. (Sprint 4)
 - [ ] Under load (heavy browser tab / game compiling): no clicks/pops (MMCSS check).
 - [ ] Unplug headphones / switch default device mid-boost: stream drops + rebinds, no crash/hang.

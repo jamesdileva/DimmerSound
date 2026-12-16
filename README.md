@@ -7,7 +7,7 @@ A single portable Windows `.exe` that brings two Linux-style features to Windows
 
 Portable single `.exe` for DimmerSound itself (no installer, no admin). The 101–200% boost route additionally needs VB-Audio Virtual Cable, installed separately by you — it is **not bundled** (proprietary signed driver, own licence; see ADR-011).
 
-> **Status: Sprint 5 complete (gate failed).** Dimming, native volume, config, and VB-Cable boost to 200% shipped (Sprints 1–4); Process Loopback isolation gate failed on listening (echo) — deferred indefinitely (ADR-012), VB-Cable remains the boost route. Next: Sprint 6 (HDR overlay). Plan: [`docs/sprint-roadmap.md`](docs/sprint-roadmap.md). Original design/blueprint: [`architecture.md`](architecture.md).
+> **Status: Sprint 5 complete (amended).** Dimming, native volume, config, and VB-Cable boost to 200% shipped (Sprints 1–4); Process Loopback duck-and-compensate isolation is a conditional pass — steady-state clean, engagement transient + dedicated listening still required before it can ship (ADR-013), VB-Cable remains the supported boost route meanwhile. Next: Sprint 6 planning decides 5b integration vs HDR overlay order. Plan: [`docs/sprint-roadmap.md`](docs/sprint-roadmap.md). Original design/blueprint: [`architecture.md`](architecture.md).
 
 ## Planned usage (once built)
 
@@ -20,7 +20,7 @@ Portable single `.exe` for DimmerSound itself (no installer, no admin). The 101�
 ## Audio routing modes
 
 - **VB-Audio Cable (primary boost route):** DimmerSound loopback-captures the `CABLE Input` endpoint, boosts it, and renders to your physical speakers/headphones. Isolation is by routing — originals never reach the physical device.
-- **Process Loopback (deferred indefinitely):** Sprint 3 proved capture/render/self-exclusion, but isolating boosted audio from the original defeats every portable mechanism tried — muting/ducking-to-zero silences the tap (ADR-010), and duck-and-compensate (÷F gain restoration) measures exact yet leaves audible echo (ADR-012). VB-Cable above is the supported route.
+- **Process Loopback (deferred pending 5b):** Sprint 3 proved capture/render/self-exclusion (muting kills the tap, ADR-010); Sprint 5 duck-and-compensate (duck others to ~1%, restore ÷F in gain) is steady-state clean by measurement and listening, but needs engagement-transient fixes + a dedicated real-content listening pass before it can ship (ADR-013). VB-Cable above is the supported route until then.
 
 ### VB-Cable setup (for >100% boost)
 

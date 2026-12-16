@@ -21,7 +21,7 @@
 | 2 | Native volume 0–100% + config + single-instance | Hotkeys drive endpoint volume; settings persist across restarts |
 | 3 | Audio spike: Process Loopback validation | **No-go for boost isolation** (ADR-010); spike archived on branch |
 | 4 | Audio boost 101–200% (VB-Audio Cable primary) | Boost pipeline proven via cable route (tone stats, panic restart/stop) |
-| 5 | Process Loopback isolation gate | **Gate failed (echo audible)** — deferred indefinitely, ADR-012 |
+| 5 | Process Loopback isolation gate | **Conditional pass** (steady-state clean; engagement transient + dedicated listening still required) — ADR-013 |
 | 6 | HDR / multi-monitor overlay fallback (Tier 2) | Dimming works with HDR on / gamma locked |
 | 7 | Tray icon + fading OSD HUD | Mouse-usable tray UI; visual 100%→200% warning state |
 | 8 | Hardening + v0.1.0 release | Device-change/sleep-wake handled; signed-off test matrix; GitHub Release `.exe` |
@@ -110,9 +110,9 @@
 - [x] **Duck-and-compensate spike:** duck other sessions to 1%/5% (tap is post-gain, so capture scales equally — measured exactly: RMS 0.212→0.00212), compensate ÷F in the gain stage (float capture; compensated RMS restored to 0.318 at ×1.5), periodic re-duck of mid-run sessions, restore on exit.
 - [x] **Paper check — APO:** needs a production-signed driver package (INF, admin, Hardware Dev Center signing, loads in audiodg) — incompatible with a portable exe. Rejected.
 - [x] **Paper check — per-app routing policy:** undocumented `IAudioPolicyConfigFactory` (build-dependent vtable slots, preference not persisted across relaunch, needs a silent endpoint to route to — circular with VB-Cable). Rejected for v1.
-- [x] **Listening gate:** owner heard the boosted tones with **audible echo** (direct residual × pipeline latency) → **NO-GO** (ADR-012). Measurements passing is not quality passing.
+- [x] **Listening gate (amended by ADR-013):** initial "echo audible" verdict was clarified as the *startup* double-onset (tone started before ducking engaged). Two confirmatory delayed-duck runs: steady window = **one clean tone** (owner), with a short crunch at the engagement transition (mid-packet duck + instant ×100 compensation — mitigable by duck-before-start + gain ramp). Owner overall: unsure (speakers suspected). Verdict: **CONDITIONAL PASS** — steady-state isolation proven; shipping blocked on engagement-transient fix + dedicated real-content listening in a 5b integration sprint.
 
-**DoD:** gate ADR-012 recorded ✅; both spike branches archived ✅; Process Loopback moved to Future; VB-Cable remains the boost route. No boost code landed on hope.
+**DoD:** gate ADR-012 recorded, then amended by ADR-013 ✅; both spike branches archived ✅; Process Loopback stays deferred until 5b passes its listening acceptance; VB-Cable remains the supported boost route meantime. No boost code landed on hope.
 
 ## Sprint 6 — HDR / multi-monitor overlay fallback (Tier 2)
 
@@ -152,7 +152,7 @@
 
 ## Explicitly deferred / future
 
-- **Process Loopback boost (zero-driver):** deferred indefinitely after ADR-010 + ADR-012 (isolation kills or echoes). Revisit only with a genuinely new mechanism (e.g. a future Windows API change); VB-Cable is the supported boost route.
+- **Process Loopback boost (zero-driver):** deferred pending a Sprint 5b integration + dedicated listening acceptance (duck-and-compensate steady-state proven, ADR-013 conditional pass; engagement crunch + per-app volume restore correctness must be fixed there). VB-Cable is the supported boost route until 5b passes.
 - Code signing (SmartScreen trust) — post-1.0, needs a cert decision.
 - Auto-start on login, per-app volume, microphone boost — only if requested after v0.1.
 - Linux/macOS ports — permanently out of scope (Windows-only Win32/WASAPI design).
