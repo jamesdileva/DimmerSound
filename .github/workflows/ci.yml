@@ -47,8 +47,8 @@ jobs:
         shell: pwsh
         run: |
           Remove-Item .\target\release\dimmersound.log -ErrorAction SilentlyContinue
-          & .\target\release\DimmerSound.exe --version
-          if ($LASTEXITCODE -ne 0) { throw "DimmerSound.exe --version exited $LASTEXITCODE" }
+          $proc = Start-Process .\target\release\DimmerSound.exe -ArgumentList '--version' -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "DimmerSound.exe --version exited $($proc.ExitCode)" }
           $log = Get-Content .\target\release\dimmersound.log -Raw
           Write-Host $log
           if ($log -notmatch 'DimmerSound') { throw 'Version line not found in dimmersound.log' }
