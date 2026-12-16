@@ -74,3 +74,14 @@ Newest at the bottom. Include: date, sprint, scope delivered, how verified, comm
 - **Verified:** 2× confirmatory run bucket logs (above); owner steady-state listening statements recorded verbatim in ADR-013 context (paraphrased in commit/docs).
 - **Commit:** `f4a78349bf9fc81961fe20ac9856abedea005607` — `docs(sprint-5): ADR-013 amendment - duck-and-compensate conditional pass (steady clean, engagement transient to fix in 5b)`
 - **Next:** Sprint 6 planning: choose order — Sprint 5b (Process Loopback integration + listening acceptance) vs Sprint 6 (HDR overlay).
+
+---
+
+## Sprint 5b — Process Loopback integration (duck-and-compensate) ✅
+- **Date:** 2026-12-15
+- **Scope:** `src/audio_boost.rs` — loopback mode in the boost worker: handler-based `ActivateAudioInterfaceAsync` (own PID tree excluded, `windows-core` now a direct dep for `#[implement]`), sessions ducked to 1% *before* pipeline start with 30 ms volume ramps, float32 capture/render, exponential compensation ramp (~100 ms), periodic re-duck of new sessions (record-once per pid), exact restore after clients stop. `src/main.rs` — `routing_mode = "process_loopback"` ungated to 200%; VB mode/default unchanged as fallback. `src/audio.rs` — limiter gain no longer upper-clamped (compensation up to ×200; tanh bounds output).
+- **Acceptance (real music/TV content, owner physical keypresses — synthetic key injection stopped reaching global hotkeys mid-sprint, isolated with a minimal receiver repro; environment, not app):** engagement 100→105% brief pause/crunch (activation latency; subsequent steps smooth), steady playback clean single sound to 200% ("sounding great"), panic ×2 clean (pipeline stopped, sessions restored), exit-while-boosting clean (direct sound returned, sessions restored, gamma restored). Log: ducked 2 sessions, final segment 8,467,680 frames, dropped=0, limiter peaks ~1.0–1.4 pre-limiter on mastered content.
+- **Verdict (ADR-014):** ACCEPTED as opt-in mode (default stays `vb_cable`). Known limitations: engagement blip at 100→105 (future polish: pre-activate pipeline at 100%), non-default-endpoint sessions not ducked, mid-run apps unducked ≤1 s until re-duck. Answer to the motivating question: yes — loopback mode needs **no VB-Cable** (Win10 21H1+/11); VB remains fallback by config switch.
+- **Verified:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (24 passed), `cargo build --release` (exe 297,472 B); real-content driven test + log evidence above; owner listening verdicts at each phase.
+- **Commit:** `1cd48540cfa01d4d52c0d0d6bf12c61170b3e688` — `feat(sprint-5b): process-loopback boost mode (duck-and-compensate, ramped engagement, exact restore)`
+- **Next:** Sprint 6 — HDR/multi-monitor overlay fallback (Tier 2), scoped at planning against ADR-007's accepted partial gamma range.
