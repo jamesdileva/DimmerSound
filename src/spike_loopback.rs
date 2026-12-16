@@ -152,13 +152,16 @@ struct Bucket {
 }
 
 impl Bucket {
-    fn report(&self, start: f64, end: f64) {
+    fn report(&self, start: f64, end: f64, effective_gain: f32) {
         let total = self.total_samples.max(1) as f64;
         let rms = (self.sum_sq / total).sqrt();
         let nonzero_pct = self.nonzero_samples as f64 / total * 100.0;
         println!(
-            "SPIKE_BUCKET t=[{start:.1}..{end:.1}) frames={} peak={:.4} rms={rms:.5} nonzero={nonzero_pct:.1}% dropped={}",
-            self.frames, self.peak, self.dropped_frames
+            "SPIKE_BUCKET t=[{start:.1}..{end:.1}) frames={} peak={:.4} rms={rms:.5} comp_rms={:.5} eff_gain={effective_gain:.2} nonzero={nonzero_pct:.1}% dropped={}",
+            self.frames,
+            self.peak,
+            rms * f64::from(effective_gain),
+            self.dropped_frames
         );
     }
 }
@@ -253,6 +256,36 @@ fn parse_mute_delay_ms(args: &[String]) -> u64 {
         .unwrap_or(0)
 }
 
+fn canonical_format(float_format: bool) -> (WAVEFORMATEX, SampleKind) {
+    if float_format {
+        (
+            WAVEFORMATEX {
+                wFormatTag: 3, // WAVE_FORMAT_IEEE_FLOAT
+                nChannels: SPIKE_CHANNELS,
+                nSamplesPerSec: SPIKE_SAMPLE_RATE,
+                nAvgBytesPerSec: SPIKE_SAMPLE_RATE * 8,
+                nBlockAlign: 8,
+                wBitsPerSample: 32,
+                cbSize: 0,
+            },
+            SampleKind::Float32,
+        )
+    } else {
+        (
+            WAVEFORMATEX {
+                wFormatTag: 1,
+                nChannels: SPIKE_CHANNELS,
+                nSamplesPerSec: SPIKE_SAMPLE_RATE,
+                nAvgBytesPerSec: SPIKE_SAMPLE_RATE * 4,
+                nBlockAlign: 4,
+                wBitsPerSample: 16,
+                cbSize: 0,
+            },
+            SampleKind::Int16,
+        )
+    }
+}
+
 fn parse_duck_factor(args: &[String]) -> Option<f32> {
     args.windows(2)
         .find(|w| w[0] == "--duck-others")
@@ -270,8 +303,9 @@ pub fn run(args: &[String]) -> i32 {
     let want_mute = args.iter().any(|a| a == "--mute-others");
     let mute_delay_ms = parse_mute_delay_ms(args);
     let duck = parse_duck_factor(args);
+    let float_format = args.iter().any(|a| a == "--float-format");
     println!(
-        "SPIKE_START seconds={seconds} render={want_render} mute_others={want_mute} gain={gain} mute_delay_ms={mute_delay_ms} duck={duck:?} pid={}",
+        "SPIKE_START seconds={seconds} render={want_render} mute_others={want_mute} gain={gain} mute_delay_ms={mute_delay_ms} duck={duck:?} float={float_format} pid={}",
         std::process::id()
     );
 
@@ -280,7 +314,15 @@ pub fn run(args: &[String]) -> i32 {
         println!("SPIKE_FAIL step=com_init hr=0x{:08X}", com_hr.0 as u32);
         return 2;
     }
-    let code = run_inner(seconds, gain, want_render, want_mute, mute_delay_ms, duck);
+    let code = run_inner(
+        seconds,
+        gain,
+        want_render,
+        want_mute,
+        mute_delay_ms,
+        duck,
+        float_format,
+    );
     unsafe { CoUninitialize() };
     code
 }
@@ -292,6 +334,7 @@ fn run_inner(
     want_mute: bool,
     mute_delay_ms: u64,
     duck: Option<f32>,
+    float_format: bool,
 ) -> i32 {
     let own_pid = std::process::id();
 
@@ -441,19 +484,11 @@ fn run_inner(
     println!("SPIKE_ACTIVATE ok (IAudioClient obtained)");
 
     // --- Capture format + init (explicit format; virtual device has no mix format) ---
-    let capture_kind = SampleKind::Int16;
+    let (capture_format, capture_kind) = canonical_format(float_format);
     let channels = SPIKE_CHANNELS as usize;
-    let capture_format = WAVEFORMATEX {
-        wFormatTag: 1, // WAVE_FORMAT_PCM
-        nChannels: SPIKE_CHANNELS,
-        nSamplesPerSec: SPIKE_SAMPLE_RATE,
-        nAvgBytesPerSec: SPIKE_SAMPLE_RATE * 4,
-        nBlockAlign: 4,
-        wBitsPerSample: 16,
-        cbSize: 0,
-    };
+    let (cap_tag, cap_bits) = (capture_format.wFormatTag, capture_format.wBitsPerSample);
     println!(
-        "SPIKE_CAPTURE_FORMAT tag=1 channels={channels} rate={SPIKE_SAMPLE_RATE} bits=16 kind={capture_kind:?}"
+        "SPIKE_CAPTURE_FORMAT tag={cap_tag} channels={channels} rate={SPIKE_SAMPLE_RATE} bits={cap_bits} kind={capture_kind:?}"
     );
     let flags = AUDCLNT_STREAMFLAGS_LOOPBACK
         | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
@@ -497,7 +532,7 @@ fn run_inner(
     // --- Optional boosted render to the same default endpoint ---
     let mut render_ctx: Option<RenderCtx> = None;
     if want_render {
-        match init_render(&device) {
+        match init_render(&device, float_format) {
             Ok(ctx) => {
                 if let Err(e) = unsafe { ctx.client.Start() } {
                     println!("SPIKE_WARN step=render_start err={}", err_text(&e));
@@ -517,6 +552,7 @@ fn run_inner(
     }
     println!("SPIKE_CAPTURE_STARTED");
 
+    let initial_duck = if mute_delay_ms == 0 { duck } else { None };
     let code = capture_loop(
         &capture_client,
         &capture_service,
@@ -525,9 +561,11 @@ fn run_inner(
         channels,
         Duration::from_secs(seconds),
         gain,
-        &sessions,
+        &mut sessions,
         own_pid,
         &mut pending_action,
+        &device,
+        initial_duck,
     );
 
     let _ = unsafe { capture_client.Stop() };
@@ -539,23 +577,15 @@ fn run_inner(
     code
 }
 
-fn init_render(device: &IMMDevice) -> Result<RenderCtx, String> {
+fn init_render(device: &IMMDevice, float_format: bool) -> Result<RenderCtx, String> {
     let client: IAudioClient = unsafe { device.Activate(CLSCTX_ALL, None) }
         .map_err(|e| format!("activate err={}", err_text(&e)))?;
-    // Same canonical PCM16 stereo format as capture; AUTOCONVERTPCM makes
-    // the engine convert to/from the endpoint mix format as needed.
-    let format = WAVEFORMATEX {
-        wFormatTag: 1,
-        nChannels: SPIKE_CHANNELS,
-        nSamplesPerSec: SPIKE_SAMPLE_RATE,
-        nAvgBytesPerSec: SPIKE_SAMPLE_RATE * 4,
-        nBlockAlign: 4,
-        wBitsPerSample: 16,
-        cbSize: 0,
-    };
-    let kind = SampleKind::Int16;
+    // Same canonical format as capture; AUTOCONVERTPCM makes the engine
+    // convert to/from the endpoint mix format as needed.
+    let (format, kind) = canonical_format(float_format);
+    let (ren_tag, ren_bits) = (format.wFormatTag, format.wBitsPerSample);
     println!(
-        "SPIKE_RENDER_FORMAT tag=1 channels={} rate={SPIKE_SAMPLE_RATE} bits=16 kind={kind:?}",
+        "SPIKE_RENDER_FORMAT tag={ren_tag} channels={} rate={SPIKE_SAMPLE_RATE} bits={ren_bits} kind={kind:?}",
         SPIKE_CHANNELS
     );
     let flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
@@ -618,14 +648,18 @@ fn capture_loop(
     channels: usize,
     duration: Duration,
     gain: f32,
-    sessions: &[SessionEntry],
+    sessions: &mut Vec<SessionEntry>,
     own_pid: u32,
     pending_action: &mut Option<(Duration, SessionAction)>,
+    device: &IMMDevice,
+    initial_duck: Option<f32>,
 ) -> i32 {
     let start = Instant::now();
     let mut bucket = Bucket::default();
     let mut bucket_start = 0.0f64;
     let mut code = 0;
+    let mut duck_factor: Option<f32> = initial_duck;
+    let mut last_reduck = Instant::now();
 
     'outer: while start.elapsed() < duration {
         if let Some((delay, action)) = *pending_action {
@@ -635,9 +669,46 @@ fn capture_loop(
                     start.elapsed().as_secs_f64()
                 );
                 apply_session_action(action, sessions, own_pid);
+                if let SessionAction::Duck(f) = action {
+                    duck_factor = Some(f);
+                }
                 *pending_action = None;
             }
         }
+        // Re-duck sessions launched mid-run (new pids only; tracked entries
+        // keep their original was_volume for restore and are not re-ducked).
+        if let Some(f) = duck_factor {
+            if last_reduck.elapsed() >= Duration::from_secs(1) {
+                last_reduck = Instant::now();
+                match collect_sessions(device) {
+                    Ok(fresh) => {
+                        let mut added = 0usize;
+                        let mut new_entries = Vec::new();
+                        for entry in fresh {
+                            if entry.pid != own_pid && !sessions.iter().any(|s| s.pid == entry.pid)
+                            {
+                                apply_session_action(
+                                    SessionAction::Duck(f),
+                                    std::slice::from_ref(&entry),
+                                    own_pid,
+                                );
+                                new_entries.push(entry);
+                                added += 1;
+                            }
+                        }
+                        if added > 0 {
+                            println!("SPIKE_SESSION_DUCKED_NEW count={added}");
+                        }
+                        sessions.extend(new_entries);
+                    }
+                    Err(e) => println!("SPIKE_WARN step=reduck_collect err={}", err_text(&e)),
+                }
+            }
+        }
+        let effective_gain = match duck_factor {
+            Some(f) if f > 0.0 => gain / f,
+            _ => gain,
+        };
         let mut packet = match unsafe { capture_service.GetNextPacketSize() } {
             Ok(n) => n,
             Err(e) => {
@@ -678,7 +749,7 @@ fn capture_loop(
                                     // SAFETY: in/out buffers hold `frames` x
                                     // channels samples; offsets stay in range.
                                     let x = unsafe { read_sample(data_ptr, s, kind) };
-                                    let y = (x * gain).tanh();
+                                    let y = (x * effective_gain).tanh();
                                     unsafe { write_sample(out_ptr, s, y, ctx.kind) };
                                 }
                                 let _ = unsafe { ctx.service.ReleaseBuffer(frames, 0) };
@@ -722,7 +793,7 @@ fn capture_loop(
 
         let elapsed = start.elapsed().as_secs_f64();
         if elapsed >= bucket_start + 0.5 {
-            bucket.report(bucket_start, elapsed);
+            bucket.report(bucket_start, elapsed, effective_gain);
             bucket = Bucket::default();
             bucket_start = elapsed;
         }
@@ -732,7 +803,11 @@ fn capture_loop(
     }
     let end = start.elapsed().as_secs_f64();
     if bucket.frames > 0 || bucket.dropped_frames > 0 {
-        bucket.report(bucket_start, end);
+        let final_gain = match duck_factor {
+            Some(f) if f > 0.0 => gain / f,
+            _ => gain,
+        };
+        bucket.report(bucket_start, end, final_gain);
     }
     let _ = capture_client;
     code
