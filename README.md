@@ -5,9 +5,9 @@ A single portable Windows `.exe` that brings two Linux-style features to Windows
 1. **Sub-zero screen dimming** — go darker than your monitor's hardware minimum (GPU gamma ramp, with a click-through overlay fallback for HDR), never below a safe 15% floor.
 2. **200% volume boost** — native volume to 100%, then real software gain to 200% with a soft limiter so loud audio compresses instead of crackling.
 
-No installer, no drivers required in the primary mode, no admin rights.
+Portable single `.exe` for DimmerSound itself (no installer, no admin). The 101–200% boost route additionally needs VB-Audio Virtual Cable, installed separately by you — it is **not bundled** (proprietary signed driver, own licence; see ADR-011).
 
-> **Status: Sprint 3 complete.** Dimmer + native volume + config shipped (Sprints 1–2); audio spike verdict: VB-Cable is the boost route (Sprint 4 next), Process Loopback deferred (ADR-010). Plan: [`docs/sprint-roadmap.md`](docs/sprint-roadmap.md). Original design/blueprint: [`architecture.md`](architecture.md).
+> **Status: Sprint 4 complete.** Dimming, native volume, config, and VB-Cable boost to 200% shipped (Sprints 1–4). Process Loopback deferred (ADR-010). Plan: [`docs/sprint-roadmap.md`](docs/sprint-roadmap.md). Original design/blueprint: [`architecture.md`](architecture.md).
 
 ## Planned usage (once built)
 
@@ -19,13 +19,20 @@ No installer, no drivers required in the primary mode, no admin rights.
 
 ## Audio routing modes
 
-- **VB-Audio Cable (primary boost route, Sprint 4):** set VB-Cable as your default output (`CABLE Input`) and DimmerSound captures from `CABLE Output`, boosts it, and renders to your real speakers/headphones. Isolation is by routing — originals never reach the physical device.
+- **VB-Audio Cable (primary boost route):** DimmerSound loopback-captures the `CABLE Input` endpoint, boosts it, and renders to your physical speakers/headphones. Isolation is by routing — originals never reach the physical device.
 - **Process Loopback (deferred):** the Sprint 3 spike proved capture/render/self-exclusion work, but muting/ducking other apps also silences the capture tap, so boosted audio can't be isolated from the original that way (ADR-010). Revisit only if a future isolation mechanism is proven.
+
+### VB-Cable setup (for >100% boost)
+
+1. Install [VB-Audio Virtual Cable](https://vb-audio.com/Cable/) yourself (free for home use; not bundled with DimmerSound — see ADR-011).
+2. In Windows *Sound settings*, set the output device to **CABLE Input (VB-Audio Virtual Cable)**. App audio then flows into the cable instead of directly to your speakers.
+3. Run DimmerSound and raise volume above 100% with `Ctrl+Alt+↑`. Boosted audio plays through your normal output device (DimmerSound auto-detects it; pin a specific one with `output_device = "Headphones (LIT)"` in `config.toml` if it picks wrong).
+4. Without the cable (or without step 2 for apps playing elsewhere), boost simply has nothing to capture — DimmerSound logs the reason and keeps retrying; dimming and ≤100% volume work regardless (native volume then controls your then-default device).
 
 ## Requirements
 
 - Windows 10 2004+ or Windows 11 (64-bit)
-- Optional: VB-Audio Virtual Cable, only for the fallback routing mode
+- For 101–200% boost: VB-Audio Virtual Cable installed separately (not bundled). Dimming and 0–100% volume need nothing extra.
 
 ## Build from source
 

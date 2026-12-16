@@ -13,7 +13,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use crate::audio::MAX_NATIVE_VOLUME_PCT;
+use crate::audio::{MAX_NATIVE_VOLUME_PCT, MAX_VOLUME_PCT};
 use crate::dimmer::{clamp_brightness, MAX_BRIGHTNESS_PCT};
 
 pub const CONFIG_FILENAME: &str = "config.toml";
@@ -26,13 +26,15 @@ pub const MODIFIER_CONTROL: u32 = 0x0002;
 pub const MODIFIER_SHIFT: u32 = 0x0004;
 pub const MODIFIER_WIN: u32 = 0x0008;
 
-/// Audio routing mode (Sprint 2 persists it; Sprint 4/5 act on it).
+/// Audio routing mode. Sprint 4 implements `VbCable`; `ProcessLoopback`
+/// is deferred behind an isolation spike (ADR-010) and currently caps
+/// volume at 100% with a startup warning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RoutingMode {
-    /// Zero-driver process loopback (primary, ADR-003).
-    #[default]
+    /// Zero-driver process loopback (deferred, ADR-010).
     ProcessLoopback,
-    /// VB-Audio Virtual Cable bridge (fallback).
+    /// VB-Audio Virtual Cable bridge (primary boost route, Sprint 4).
+    #[default]
     VbCable,
 }
 
@@ -190,6 +192,9 @@ pub struct Config {
     pub brightness_pct: u32,
     pub volume_pct: u32,
     pub routing_mode: RoutingMode,
+    /// Physical render endpoint friendly name for boost output.
+    /// Empty = auto-detect (default endpoint unless it is a virtual cable).
+    pub output_device: String,
     pub hotkeys: HotkeyBindings,
 }
 
@@ -199,6 +204,7 @@ impl Default for Config {
             brightness_pct: MAX_BRIGHTNESS_PCT,
             volume_pct: MAX_NATIVE_VOLUME_PCT,
             routing_mode: RoutingMode::default(),
+            output_device: String::new(),
             hotkeys: HotkeyBindings::default(),
         }
     }
@@ -234,7 +240,7 @@ pub fn parse_config_text(text: &str) -> (Config, Vec<String>) {
                     if key == "brightness_pct" {
                         config.brightness_pct = clamp_brightness(n);
                     } else {
-                        config.volume_pct = n.min(MAX_NATIVE_VOLUME_PCT);
+                        config.volume_pct = n.min(MAX_VOLUME_PCT);
                     }
                 }
                 Err(_) => warnings.push(format!(
@@ -247,6 +253,9 @@ pub fn parse_config_text(text: &str) -> (Config, Vec<String>) {
                     "line {line_no}: unknown routing_mode {value:?} (keeping default)"
                 )),
             },
+            "output_device" => {
+                config.output_device = value.to_string();
+            }
             _ => {
                 let target: Option<&mut HotkeyBinding> = match key.as_str() {
                     "hotkey_brightness_up" => Some(&mut config.hotkeys.brightness_up),
@@ -283,6 +292,9 @@ pub fn serialize_config(config: &Config) -> String {
          brightness_pct = {}\n\
          volume_pct = {}\n\
          routing_mode = \"{}\"\n\
+         # output_device: physical endpoint friendly name for boosted audio.\n\
+         # Empty = auto-detect (see README).\n\
+         output_device = \"{}\"\n\
          hotkey_brightness_up = \"{}\"\n\
          hotkey_brightness_down = \"{}\"\n\
          hotkey_volume_up = \"{}\"\n\
@@ -292,6 +304,7 @@ pub fn serialize_config(config: &Config) -> String {
         config.brightness_pct,
         config.volume_pct,
         config.routing_mode.as_str(),
+        config.output_device,
         config.hotkeys.brightness_up,
         config.hotkeys.brightness_down,
         config.hotkeys.volume_up,
@@ -402,7 +415,7 @@ mod tests {
             "brightness_pct = 3\nvolume_pct = 999\nrouting_mode = \"vb_cable\" # comment\n",
         );
         assert_eq!(config.brightness_pct, 15, "brightness clamps to floor");
-        assert_eq!(config.volume_pct, MAX_NATIVE_VOLUME_PCT);
+        assert_eq!(config.volume_pct, MAX_VOLUME_PCT);
         assert_eq!(config.routing_mode, RoutingMode::VbCable);
         assert!(warnings.is_empty(), "{warnings:?}");
     }
@@ -413,7 +426,7 @@ mod tests {
             "brightness_pct = loud\nrouting_mode = carrier_pigeon\nhotkey_exit = Alt+Banana\nwat = 1\nno equals here\n",
         );
         assert_eq!(config.brightness_pct, MAX_BRIGHTNESS_PCT);
-        assert_eq!(config.routing_mode, RoutingMode::ProcessLoopback);
+        assert_eq!(config.routing_mode, RoutingMode::VbCable);
         assert_eq!(config.hotkeys.exit, HotkeyBindings::default().exit);
         assert_eq!(warnings.len(), 5, "{warnings:?}");
     }
@@ -450,6 +463,7 @@ mod tests {
             brightness_pct: 42,
             volume_pct: 37,
             routing_mode: RoutingMode::VbCable,
+            output_device: "Headphones (LIT)".to_string(),
             hotkeys: HotkeyBindings {
                 volume_down: HotkeyBinding::parse("Shift+Left").expect("binding"),
                 ..Default::default()

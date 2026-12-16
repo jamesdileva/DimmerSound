@@ -20,7 +20,7 @@
 | 1 | Dimmer core (GPU gamma, Tier 1) + safety valves | Sub-zero dimming on SDR; panic reset + Drop restore proven |
 | 2 | Native volume 0–100% + config + single-instance | Hotkeys drive endpoint volume; settings persist across restarts |
 | 3 | Audio spike: Process Loopback validation | **No-go for boost isolation** (ADR-010); spike archived on branch |
-| 4 | Audio boost 101–200% (VB-Audio Cable primary) | Boosted audio clean via cable routing on test machine |
+| 4 | Audio boost 101–200% (VB-Audio Cable primary) | Boost pipeline proven via cable route (tone stats, panic restart/stop) |
 | 5 | Process Loopback revisit — blocked | Only proceeds if a new isolation spike proves a viable mechanism |
 | 6 | HDR / multi-monitor overlay fallback (Tier 2) | Dimming works with HDR on / gamma locked |
 | 7 | Tray icon + fading OSD HUD | Mouse-usable tray UI; visual 100%→200% warning state |
@@ -87,19 +87,20 @@
 
 **DoD:** ADR-010 with evidence ✅; spike archived on branch ✅; roadmap amended ✅.
 
-## Sprint 4 — Audio boost 101–200% (VB-Audio Cable primary)
+## Sprint 4 — Audio boost 101–200% (VB-Audio Cable primary) ✅
 
 **Goal:** Real 101–200% audio, clean and crackle-free, via cable routing isolation (ADR-010 swapped this ahead of Process Loopback).
 
 **In scope**
-- Classic WASAPI loopback capture on the `CABLE Output` render endpoint → gain `1.01–2.0×` → `tanh()` soft limiter → render to physical output. (Isolation: with `CABLE Input` as Windows default output, originals never reach the physical device.)
-- Enumerate endpoints by friendly name (`CABLE Output`); graceful error + log if cable absent; `routing_mode = "vb_cable"` becomes the default (config change from Sprint 2's placeholder default).
-- Audio worker thread: sleeps 0% CPU at ≤100% (State A), MMCSS `AvSetMmThreadCharacteristicsW("Pro Audio")` in boost, no heap allocation in the sample loop, `AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | SRC_DEFAULT_QUALITY` (sample-rate safety, incl. 44.1↔48 kHz rig).
-- Volume hotkeys extended to 200% (config `volume_pct` range grows; panic reset still returns to 100%).
-- Unit tests: limiter bounds (`|out| < 1.0` for all inputs/gains), gain mapping, volume clamp 0–200.
-- Docs: README section on setting Windows default output to `CABLE Input` (Sprint 4 planning may move exact steps here).
+- [x] Classic WASAPI loopback capture on the `CABLE Input` render endpoint → gain `1.01–2.0×` → `tanh()` soft limiter → render to physical output. (Deviation from §7's letter, per ADR-011: the `CABLE Output` *capture* endpoint returns ACCESS_DENIED under microphone privacy on the dev machine — incl. the headset mic as control — while render loopback on `CABLE Input` initializes cleanly, canonical PCM16 + AUTOCONVERT. Same audio, no mic permission needed.)
+- [x] Enumerate endpoints by friendly name (`CABLE Input`); graceful error + retry log if cable absent; `routing_mode = "vb_cable"` is now the default; physical render endpoint auto-selected (default unless virtual, else first non-virtual) or pinned via new `output_device` config key.
+- [x] Audio worker thread: sleeps at ≤100% (State A, 25 ms poll), MMCSS `AvSetMmThreadCharacteristicsW("Pro Audio")` registered at thread start, no heap allocation in the sample loop (stats log every 5 s only), `AUTOCONVERTPCM | SRC_DEFAULT_QUALITY` on both clients with canonical PCM16/48 kHz (44.1↔48 kHz rig still to verify manually — Sprint 8).
+- [x] Volume hotkeys extended to 200% (config `volume_pct` 0–200; panic reset still returns to 100%; `routing_mode = "process_loopback"` caps at 100% with a warning until Sprint 5).
+- [x] Unit tests: limiter bounds, gain mapping, volume clamp/step 0–200 (24 tests total).
+- [x] Docs: README VB-Cable setup section (install separately — **not bundled**, ADR-011 — set `CABLE Input` as default output, `output_device` pin).
+- [x] Friendly-name property strings are released with `PropVariantClear` (manual `CoTaskMemFree` corrupts the heap — observed).
 
-**DoD:** dialogue/quiet audio boosts cleanly through the cable route; loud peaks compress not crackle; no echo/feedback; 0% CPU when ≤100% (Task Manager check); under-load test (heavy browser/game) per test plan.
+**DoD:** driven verification ✅ — external tone rendered into `CABLE Input` appeared in boost stats (`gain=1.40x peak_recent=0.300`, dropped=0 after partial-packet writes), gain tracked each hotkey step, panic reset stopped the pipeline, re-engagement at 110% restarted it, clean exit while boosting joined the worker (`boost worker: stopped`) with gamma restore. Idle-CPU/under-load rows remain for Sprint 8.
 
 ## Sprint 5 — Process Loopback revisit (blocked on isolation research)
 

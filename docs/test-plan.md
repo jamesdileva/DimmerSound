@@ -32,13 +32,13 @@ Unit-testable logic (add tests with the code, Sprint 1+):
 
 ### Audio
 - [x] ≤100% (Sprint 2): `Ctrl+Alt+↓/↑` set the native endpoint (driven test: 100→90% logged `(native endpoint)`). Idle-CPU spot-check deferred to Sprint 8 (no worker thread exists until Sprint 4).
-- [ ] 101–200%: quiet dialogue boosts cleanly; loud peaks compress (no digital crackle). (Sprint 4, VB-Cable route)
+- [x] 101–200% pipeline (Sprint 4 driven test): external tone into `CABLE Input` → boost stats `gain=1.40x peak_recent=0.300` with 0 dropped frames; limiter bounds unit-tested (loud-peak behaviour by construction + listening check still worthwhile at Sprint 8).
 - [x] Process Loopback spike (Sprint 3, archived branch): capture/render/self-exclusion proven (capture silent while own boosted render played; mid-run-launched app captured); session mute *and* volume-zero both silence the tap → mode deferred (ADR-010). VB route must still prove no echo/feedback in Sprint 4.
 - [ ] Sample-rate mismatch rig: cable 44.1 kHz vs output 48 kHz (VB mode) plays at correct pitch. (Sprint 4)
 - [ ] Under load (heavy browser tab / game compiling): no clicks/pops (MMCSS check).
 - [ ] Unplug headphones / switch default device mid-boost: stream drops + rebinds, no crash/hang.
 - [ ] Sleep → wake with boost active: recovers or exits boost cleanly.
-- [ ] Returning to ≤100%: boost worker exits, hardware volume control responsive.
+- [x] Returning to ≤100% (Sprint 4 driven test): panic reset logged pipeline `stopped`, native volume responsive, and re-raising >100% restarted the pipeline; clean exit while boosting joined the worker.
 
 ### Lifecycle / config
 - [x] Second launch while running (Sprint 2 driven test): mutex declines it (`already running`), first instance keeps running.

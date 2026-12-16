@@ -1,20 +1,23 @@
 //! DimmerSound — portable Windows sub-zero dimmer + 200% volume booster.
 //!
-//! Sprint 2: gamma dimmer (Sprint 1) + native 0–100% volume hotkeys,
-//! persistent `config.toml` (settings + remappable hotkeys), and a
-//! single-instance mutex. See `docs/sprint-roadmap.md`.
+//! Sprint 4: gamma dimmer + native volume + VB-Cable boost to 200%
+//! (`audio_boost` worker), persistent `config.toml`, single-instance
+//! mutex. See `docs/sprint-roadmap.md` and ADR-010.
 //!
 //! No `#![windows_subsystem = "windows"]` yet: the console stays visible so
 //! hotkey/gamma/volume results are observable during manual testing. The
 //! switch to subsystem=windows lands with the tray icon in Sprint 7.
 
 mod audio;
+mod audio_boost;
 mod config;
 mod dimmer;
 
 use std::path::Path;
+use std::sync::Arc;
 
-use config::{Config, HotkeyBindings};
+use audio_boost::SharedAudioState;
+use config::{Config, HotkeyBindings, RoutingMode};
 use dimmer::{GammaDimmer, BRIGHTNESS_STEP_PCT};
 use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
@@ -51,14 +54,16 @@ const SINGLE_INSTANCE_MUTEX_NAME: &str = "Local\\DimmerSoundSingleton";
 
 fn print_help() {
     let b = HotkeyBindings::default();
-    println!("DimmerSound {} (Sprint 2)", env!("CARGO_PKG_VERSION"));
-    println!("Sub-zero dimming (15%-100%) + native volume (0%-100%). Hotkeys (defaults, remappable in config.toml):");
+    println!("DimmerSound {} (Sprint 4)", env!("CARGO_PKG_VERSION"));
+    println!(
+        "Sub-zero dimming (15%-100%) + volume 0%-200% (boost via VB-Audio Cable, not bundled - see README). Hotkeys (defaults, remappable in config.toml):"
+    );
     println!(
         "  {} / {}  brightness up/down ({}% steps, floor 15%)",
         b.brightness_up, b.brightness_down, BRIGHTNESS_STEP_PCT
     );
     println!(
-        "  {} / {}  volume up/down ({}% steps, native endpoint)",
+        "  {} / {}  volume up/down ({}% steps, to 200% via VB-Cable boost)",
         b.volume_up,
         b.volume_down,
         audio::VOLUME_STEP_PCT
@@ -179,6 +184,53 @@ fn apply_native_volume(current_pct: u32, next_pct: u32) -> u32 {
     }
 }
 
+/// Step the overall target: full 0–200 range with boost enabled, native
+/// 0–100 range when the routing mode caps volume (ADR-010 gate).
+fn step_target_volume(current_pct: u32, delta_pct: i32, boost_enabled: bool) -> u32 {
+    if boost_enabled {
+        audio::step_volume_pct(current_pct, delta_pct)
+    } else {
+        audio::step_native_volume_pct(current_pct, delta_pct)
+    }
+}
+
+/// Apply a volume transition, keeping main-thread state, the worker's
+/// shared target, and the endpoint consistent. ≤100% writes the endpoint
+/// under the endpoint lock (serialised against the worker's pin-to-100% on
+/// pipeline entry); >100% only moves the shared target (endpoint stays
+/// pinned at 100% by the worker) so the transition itself never flashes
+/// the endpoint. Returns the effective target percentage.
+fn apply_volume_transition(state: &SharedAudioState, current_pct: u32, next_pct: u32) -> u32 {
+    let next_pct = audio::clamp_volume_pct(next_pct);
+    if next_pct <= audio::MAX_NATIVE_VOLUME_PCT {
+        let _guard = state
+            .endpoint_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.set_target_volume_pct(next_pct);
+        match audio::set_native_endpoint_volume(audio::volume_scalar_from_pct(next_pct)) {
+            Ok(()) => {
+                println!("volume: {next_pct}% (native endpoint)");
+                next_pct
+            }
+            Err(err) => {
+                state.set_target_volume_pct(current_pct);
+                println!(
+                    "warning: setting volume {next_pct}% failed: {err} (staying at {current_pct}%)"
+                );
+                current_pct
+            }
+        }
+    } else {
+        state.set_target_volume_pct(next_pct);
+        println!(
+            "volume: {next_pct}% (boost x{:.2}, VB-Cable routing)",
+            audio::boost_gain(next_pct)
+        );
+        next_pct
+    }
+}
+
 fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("--version") | Some("-V") => {
@@ -245,9 +297,52 @@ fn main() {
         apply_brightness(&mut dimmer, cfg.brightness_pct);
         cfg.brightness_pct = dimmer.current_pct();
     }
-    // Apply persisted native volume so endpoint and internal state agree.
-    let mut target_volume_pct = apply_native_volume(cfg.volume_pct, cfg.volume_pct);
+    // Routing gate (ADR-010): only vb_cable can exceed 100% in Sprint 4.
+    let boost_enabled = cfg.routing_mode == RoutingMode::VbCable;
+    if !boost_enabled && cfg.volume_pct > audio::MAX_NATIVE_VOLUME_PCT {
+        println!(
+            "warning: routing_mode={} is deferred (ADR-010); volume capped at 100% \
+             (set routing_mode = \"vb_cable\" for 101-200% boost)",
+            cfg.routing_mode.as_str()
+        );
+        cfg.volume_pct = audio::MAX_NATIVE_VOLUME_PCT;
+    }
+
+    // Shared boost state + persisted volume application. Above 100% the
+    // endpoint is pinned at 100% and the worker engages the pipeline;
+    // at/below 100% the native endpoint is set directly.
+    let audio_state = Arc::new(SharedAudioState::new(cfg.volume_pct));
+    let mut target_volume_pct = if cfg.volume_pct <= audio::MAX_NATIVE_VOLUME_PCT {
+        apply_native_volume(cfg.volume_pct, cfg.volume_pct)
+    } else {
+        match audio::set_native_endpoint_volume(1.0) {
+            Ok(()) => {
+                println!(
+                    "volume: {}% (boost x{:.2}, VB-Cable routing, endpoint pinned 100%)",
+                    cfg.volume_pct,
+                    audio::boost_gain(cfg.volume_pct)
+                );
+                cfg.volume_pct
+            }
+            Err(err) => {
+                println!(
+                    "warning: pinning endpoint for boost failed: {err} (falling back to 100%)"
+                );
+                audio::MAX_NATIVE_VOLUME_PCT
+            }
+        }
+    };
+    audio_state.set_target_volume_pct(target_volume_pct);
     cfg.volume_pct = target_volume_pct;
+
+    let worker_handle = if boost_enabled {
+        Some(audio_boost::spawn_boost_worker(
+            Arc::clone(&audio_state),
+            cfg.output_device.clone(),
+        ))
+    } else {
+        None
+    };
 
     let hotkeys_ok = register_hotkeys(&cfg.hotkeys);
     if !hotkeys_ok {
@@ -258,6 +353,16 @@ fn main() {
     println!(
         "  {} / {} brightness | {} / {} volume | {} panic reset | {} exit",
         b.brightness_up, b.brightness_down, b.volume_up, b.volume_down, b.panic_reset, b.exit
+    );
+    println!(
+        "  routing_mode={} output_device={:?} volume={}%",
+        cfg.routing_mode.as_str(),
+        if cfg.output_device.is_empty() {
+            "auto"
+        } else {
+            &cfg.output_device
+        },
+        target_volume_pct
     );
 
     let mut msg = MSG::default();
@@ -286,27 +391,42 @@ fn main() {
                     persist_config(&config_path, &mut cfg, &dimmer, target_volume_pct);
                 }
                 HK_VOL_UP => {
-                    let next = audio::step_native_volume_pct(
+                    let next = step_target_volume(
                         target_volume_pct,
                         audio::VOLUME_STEP_PCT as i32,
+                        boost_enabled,
                     );
-                    target_volume_pct = apply_native_volume(target_volume_pct, next);
+                    target_volume_pct =
+                        apply_volume_transition(&audio_state, target_volume_pct, next);
                     persist_config(&config_path, &mut cfg, &dimmer, target_volume_pct);
                 }
                 HK_VOL_DOWN => {
-                    let next = audio::step_native_volume_pct(
+                    let next = step_target_volume(
                         target_volume_pct,
                         -(audio::VOLUME_STEP_PCT as i32),
+                        boost_enabled,
                     );
-                    target_volume_pct = apply_native_volume(target_volume_pct, next);
+                    target_volume_pct =
+                        apply_volume_transition(&audio_state, target_volume_pct, next);
                     persist_config(&config_path, &mut cfg, &dimmer, target_volume_pct);
                 }
                 HK_PANIC_RESET => {
                     let gamma_ok = dimmer.reset_to_full();
-                    let volume_ok = audio::reset_native_volume_to_full().is_ok();
-                    if volume_ok {
-                        target_volume_pct = audio::MAX_NATIVE_VOLUME_PCT;
-                    }
+                    let (volume_ok, effective_pct) = {
+                        let _guard = audio_state
+                            .endpoint_lock
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        audio_state.set_target_volume_pct(audio::MAX_NATIVE_VOLUME_PCT);
+                        match audio::reset_native_volume_to_full() {
+                            Ok(()) => (true, audio::MAX_NATIVE_VOLUME_PCT),
+                            Err(_) => {
+                                audio_state.set_target_volume_pct(target_volume_pct);
+                                (false, target_volume_pct)
+                            }
+                        }
+                    };
+                    target_volume_pct = effective_pct;
                     println!(
                         "PANIC RESET: brightness 100% (gamma_ok={gamma_ok}), native volume 100% (ok={volume_ok})"
                     );
@@ -336,6 +456,14 @@ fn main() {
     );
     persist_config(&config_path, &mut cfg, &dimmer, target_volume_pct);
     unregister_hotkeys();
+
+    if let Some(handle) = worker_handle {
+        println!("stopping boost worker...");
+        audio_state
+            .running
+            .store(false, std::sync::atomic::Ordering::Release);
+        let _ = handle.join();
+    }
 
     // Deterministic clean-exit order: restore gamma while COM is still up,
     // then explicit drop (Drop would also restore, this just pins the order
