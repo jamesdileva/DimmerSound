@@ -19,9 +19,9 @@
 | 0 | Foundation: docs suite, repo, scaffold exe, CI | Release exe builds in CI; public repo pushed |
 | 1 | Dimmer core (GPU gamma, Tier 1) + safety valves | Sub-zero dimming on SDR; panic reset + Drop restore proven |
 | 2 | Native volume 0–100% + config + single-instance | Hotkeys drive endpoint volume; settings persist across restarts |
-| 3 | Audio spike: Process Loopback validation | Go/no-go recorded in `docs/decisions.md` (ADR) |
-| 4 | Audio boost 101–200% (Process Loopback) | Boosted audio clean, no feedback/crackle on test machine |
-| 5 | VB-Audio Cable fallback mode | Both routing modes selectable in config |
+| 3 | Audio spike: Process Loopback validation | **No-go for boost isolation** (ADR-010); spike archived on branch |
+| 4 | Audio boost 101–200% (VB-Audio Cable primary) | Boosted audio clean via cable routing on test machine |
+| 5 | Process Loopback revisit — blocked | Only proceeds if a new isolation spike proves a viable mechanism |
 | 6 | HDR / multi-monitor overlay fallback (Tier 2) | Dimming works with HDR on / gamma locked |
 | 7 | Tray icon + fading OSD HUD | Mouse-usable tray UI; visual 100%→200% warning state |
 | 8 | Hardening + v0.1.0 release | Device-change/sleep-wake handled; signed-off test matrix; GitHub Release `.exe` |
@@ -74,39 +74,42 @@
 
 **DoD:** driven verification ✅ — fresh run created default config; brightness→85% + volume→90% persisted and re-applied on relaunch; second instance exited via mutex while the first kept running; panic reset restored/persisted 100%/100%; clean-exit gamma restore held. Note: this test changes then restores system volume (90%→100%).
 
-## Sprint 3 — Audio spike: Process Loopback validation ⚠️ decision gate
+## Sprint 3 — Audio spike: Process Loopback validation ⚠️ decision gate ✅
 
 **Goal:** Prove or kill the zero-driver path before building on it. Time-boxed spike (branch `spike/process-loopback`, may be throwaway).
 
 **In scope**
-- `ActivateAudioInterfaceAsync` + `AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`, `PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE` with own PID.
-- Verify: no feedback echo; approach for muting original sessions; behaviour with media apps launching mid-boost; Win10 2004+/Win11 only.
-- Record **go/no-go ADR** in `docs/decisions.md`. No-go ⇒ swap Sprints 4/5 order (VB-Cable first), roadmap amended here.
+- [x] `ActivateAudioInterfaceAsync` + `AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`, `PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE` with own PID.
+- [x] Verify: no feedback echo; approach for muting original sessions; behaviour with media apps launching mid-boost; Win10 2004+/Win11 only.
+- [x] Recorded **go/no-go ADR-010** in `docs/decisions.md`. **Verdict: NO-GO for boost isolation** (capture/render/self-exclusion all proven; session mute *and* volume-zero both silence the tap — it is post-session-gain). Sprints 4/5 swapped below. Spike archived on branch `spike/process-loopback` (`fa1d0b8`), not merged.
 
-**DoD:** ADR written with test-machine evidence; spike code either promoted (basis for Sprint 4) or archived on branch.
+**Evidence (dev machine, external tone processes, 500 ms RMS buckets):** A capture-only: tone RMS 0.212 for 3 s → silence. B capture+render×1.5: tone1 captured, capture silent 2.5–4.5 s after tone1 ended (own render excluded), tone2 launched mid-run captured. C: delayed mute at 2.5 s and (separately) delayed duck-to-zero at 2.5 s both dropped capture RMS 0.212→~0 while the tone kept playing — tap is post-session-volume/mute, so originals cannot be suppressed without suppressing the capture itself.
 
-## Sprint 4 — Audio boost 101–200% (Process Loopback)
+**DoD:** ADR-010 with evidence ✅; spike archived on branch ✅; roadmap amended ✅.
 
-**Goal:** Real 101–200% system audio, clean and crackle-free.
+## Sprint 4 — Audio boost 101–200% (VB-Audio Cable primary)
 
-**In scope**
-- WASAPI capture → gain `1.01–2.0×` → `tanh()` soft limiter → render; hardware locked at 1.0 above 100%.
-- MMCSS `AvSetMmThreadCharacteristicsW("Pro Audio")`; no heap allocation in the audio loop.
-- `AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | SRC_DEFAULT_QUALITY` (sample-rate safety).
-- Unit tests: limiter bounds (`|out| < 1.0` for all inputs/gains), gain mapping.
-
-**DoD:** dialogue/quiet audio boosts cleanly; loud peaks compress not crackle; 0% CPU when ≤100% (Task Manager check); under-load test (heavy browser/game) per test plan.
-
-## Sprint 5 — VB-Audio Cable fallback
-
-**Goal:** Second routing mode for machines where loopback fails or is unavailable.
+**Goal:** Real 101–200% audio, clean and crackle-free, via cable routing isolation (ADR-010 swapped this ahead of Process Loopback).
 
 **In scope**
-- Enumerate endpoints, find `CABLE Output` capture → boost → physical output render.
-- `routing_mode` in `config.toml` (`ProcessLoopback` | `VbCable`); graceful error if cable absent.
-- Docs: README section on setting Windows default output to `CABLE Input`.
+- Classic WASAPI loopback capture on the `CABLE Output` render endpoint → gain `1.01–2.0×` → `tanh()` soft limiter → render to physical output. (Isolation: with `CABLE Input` as Windows default output, originals never reach the physical device.)
+- Enumerate endpoints by friendly name (`CABLE Output`); graceful error + log if cable absent; `routing_mode = "vb_cable"` becomes the default (config change from Sprint 2's placeholder default).
+- Audio worker thread: sleeps 0% CPU at ≤100% (State A), MMCSS `AvSetMmThreadCharacteristicsW("Pro Audio")` in boost, no heap allocation in the sample loop, `AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | SRC_DEFAULT_QUALITY` (sample-rate safety, incl. 44.1↔48 kHz rig).
+- Volume hotkeys extended to 200% (config `volume_pct` range grows; panic reset still returns to 100%).
+- Unit tests: limiter bounds (`|out| < 1.0` for all inputs/gains), gain mapping, volume clamp 0–200.
+- Docs: README section on setting Windows default output to `CABLE Input` (Sprint 4 planning may move exact steps here).
 
-**DoD:** both modes work on test machine; switching mode needs no reinstall.
+**DoD:** dialogue/quiet audio boosts cleanly through the cable route; loud peaks compress not crackle; no echo/feedback; 0% CPU when ≤100% (Task Manager check); under-load test (heavy browser/game) per test plan.
+
+## Sprint 5 — Process Loopback revisit (blocked on isolation research)
+
+**Goal:** Only proceeds if a *new* spike proves an original-audio isolation mechanism that does not silence the capture (ADR-010 killed session mute/volume). Candidates to research then: APO-level tap, per-app endpoint routing policy, or other engine-level approaches — none assumed.
+
+**In scope (placeholder — requires its own spike + ADR first)**
+- Gate: fresh spike must demonstrate boosted output with originals inaudible *and* capture intact, on the test machine.
+- If gate passes: reuse archived spike harness (`spike/process-loopback`) capture/render code as basis.
+
+**DoD:** gate ADR recorded; no boost code lands on hope.
 
 ## Sprint 6 — HDR / multi-monitor overlay fallback (Tier 2)
 

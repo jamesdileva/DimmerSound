@@ -12,8 +12,8 @@ Source of truth for *what* the product must do. Technical *how* lives in
 | FR-3 | `Ctrl+Alt+Home` emergency reset restores 100% brightness and ≤100% volume, unconditionally | 1 |
 | FR-4 | Volume 0%–100% delegated to native endpoint (`IAudioEndpointVolume`), 0% idle CPU | 2 |
 | FR-5 | Volume 101%–200% via software PCM gain (1.01–2.00×) + soft limiter, hardware pinned at 100% | 4 |
-| FR-6 | Primary audio routing: Process Loopback, zero external drivers, own process excluded (no feedback) | 3–4 |
-| FR-7 | Fallback audio routing: VB-Audio Cable capture → physical device render | 5 |
+| FR-6 | Primary audio routing: VB-Audio Cable capture → physical device render (boost isolation by routing; swapped ahead of Process Loopback by ADR-010) | 4 |
+| FR-7 | Process Loopback routing (zero external drivers): **deferred** — capture/render/self-exclusion proven in Sprint 3 spike, but original-audio isolation impossible via session mute/volume (tap is post-gain, ADR-010). Revisit only behind a new isolation spike | 5 (blocked) |
 | FR-8 | Dimming still works when gamma is locked (HDR/ACM) or driver-floored (<0.50×, ADR-007): click-through layered overlay. Re-evaluate scope at Sprint 6 planning | 6 |
 | FR-9 | Settings persist in `config.toml` (brightness, volume, routing mode, hotkeys) | 2 |
 | FR-10 | Single instance: second launch does not spawn a competing controller | 2 |
@@ -30,7 +30,7 @@ Source of truth for *what* the product must do. Technical *how* lives in
 | NFR-4 | Exit safety | Clean exit (incl. tray Exit) restores original gamma ramp and sane volume |
 | NFR-5 | No admin rights required | Runs as standard user; document if an operation proves otherwise |
 | NFR-6 | Config location | Beside exe (portable); if read-only (e.g. `Program Files`), fall back to `%APPDATA%\DimmerSound\config.toml` |
-| NFR-7 | OS support | Windows 10 2004+ / Windows 11 (Process Loopback floor); VB-Cable mode extends fallback |
+| NFR-7 | OS support | Windows 10 2004+ / Windows 11. VB-Cable primary route (Sprint 4) needs only classic WASAPI loopback; the 2004+ floor applied to the deferred Process Loopback route |
 | NFR-8 | Licence | MIT (public repo) |
 
 ## Constraints & assumptions

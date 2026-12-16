@@ -7,7 +7,7 @@ A single portable Windows `.exe` that brings two Linux-style features to Windows
 
 No installer, no drivers required in the primary mode, no admin rights.
 
-> **Status: Sprint 0 — foundation.** Docs suite + buildable scaffold exe. Features land sprint-by-sprint (`docs/sprint-roadmap.md`). Original design/blueprint: [`architecture.md`](architecture.md).
+> **Status: Sprint 3 complete.** Dimmer + native volume + config shipped (Sprints 1–2); audio spike verdict: VB-Cable is the boost route (Sprint 4 next), Process Loopback deferred (ADR-010). Plan: [`docs/sprint-roadmap.md`](docs/sprint-roadmap.md). Original design/blueprint: [`architecture.md`](architecture.md).
 
 ## Planned usage (once built)
 
@@ -19,8 +19,8 @@ No installer, no drivers required in the primary mode, no admin rights.
 
 ## Audio routing modes
 
-- **Process Loopback (primary, zero-driver):** Windows 10 2004+ / Windows 11 captures all system audio except DimmerSound itself and plays it back boosted. No VB-Cable needed.
-- **VB-Audio Cable (fallback):** if you already use VB-Cable, set it as default output and DimmerSound boosts from `CABLE Output` to your real speakers/headphones.
+- **VB-Audio Cable (primary boost route, Sprint 4):** set VB-Cable as your default output (`CABLE Input`) and DimmerSound captures from `CABLE Output`, boosts it, and renders to your real speakers/headphones. Isolation is by routing — originals never reach the physical device.
+- **Process Loopback (deferred):** the Sprint 3 spike proved capture/render/self-exclusion work, but muting/ducking other apps also silences the capture tap, so boosted audio can't be isolated from the original that way (ADR-010). Revisit only if a future isolation mechanism is proven.
 
 ## Requirements
 
