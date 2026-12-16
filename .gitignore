@@ -1,0 +1,13 @@
+# Rust build output (Cargo.lock IS committed — this is a binary)
+/target/
+
+# Runtime state — portable config lives beside the exe, never in git
+config.toml
+*.log
+
+# Local tooling / OS noise
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.pdb

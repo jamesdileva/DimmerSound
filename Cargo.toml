@@ -1,0 +1,29 @@
+[package]
+name = "dimmer_sound"
+version = "0.1.0"
+edition = "2021"
+description = "Portable Windows utility: sub-zero screen dimming and 200% volume boost in a single .exe"
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/jamesdileva/DimmerSound"
+homepage = "https://github.com/jamesdileva/DimmerSound"
+documentation = "https://github.com/jamesdileva/DimmerSound/blob/main/architecture.md"
+keywords = ["windows", "brightness", "volume", "wasapi", "win32"]
+categories = ["command-line-utilities"]
+
+# Sprint 0 scaffold: no `windows` crate dependency yet.
+# Sprint 1 adds windows-rs for gamma/hotkeys (see docs/decisions.md ADR-004).
+# Note: no `#![windows_subsystem = "windows"]` yet — console stays visible so
+# the scaffold stub can be smoke-tested; switch when the tray icon lands (Sprint 7).
+
+[[bin]]
+name = "DimmerSound"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+# Deliberately NO panic = "abort" yet (ADR-005): abort breaks Drop-based
+# gamma restoration on panic. Sprint 1 measures size both ways and decides.

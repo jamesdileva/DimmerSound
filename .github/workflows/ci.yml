@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Format check
+        run: cargo fmt --check
+
+      - name: Clippy (warnings denied)
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test
+
+      - name: Build release exe
+        run: cargo build --release
+
+      - name: Smoke test --version
+        shell: pwsh
+        run: |
+          $out = & .\target\release\DimmerSound.exe --version
+          Write-Host $out
+          if ($out -notlike 'DimmerSound*') { throw "Unexpected --version output: $out" }
+          Get-Item .\target\release\DimmerSound.exe | Select-Object Name, Length
+
+      - name: Upload exe artefact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DimmerSound-exe
+          path: target/release/DimmerSound.exe
+          if-no-files-found: error
