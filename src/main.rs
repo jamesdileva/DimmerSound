@@ -13,6 +13,7 @@ mod audio;
 mod audio_boost;
 mod config;
 mod dimmer;
+mod overlay;
 
 use std::path::Path;
 use std::sync::Arc;

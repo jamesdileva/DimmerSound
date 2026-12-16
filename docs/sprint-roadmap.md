@@ -23,7 +23,7 @@
 | 4 | Audio boost 101–200% (VB-Audio Cable primary) | Boost pipeline proven via cable route (tone stats, panic restart/stop) |
 | 5 | Process Loopback isolation gate | **Conditional pass** (steady-state clean; engagement transient + dedicated listening still required) — ADR-013 |
 | 5b | Process Loopback integration (duck-and-compensate) | Real-content listening pass to 200%; VB-Cable fallback retained (ADR-014) |
-| 6 | HDR / multi-monitor overlay fallback (Tier 2) | Dimming works with HDR on / gamma locked |
+| 6 | HDR / multi-monitor overlay fallback (Tier 2) | Overlay completes range below driver gamma floor (single-monitor verified; HDR-on/multi-monitor hardware rows deferred to Sprint 8) |
 | 7 | Tray icon + fading OSD HUD | Mouse-usable tray UI; visual 100%→200% warning state |
 | 8 | Hardening + v0.1.0 release | Device-change/sleep-wake handled; signed-off test matrix; GitHub Release `.exe` |
 
@@ -128,16 +128,16 @@
 
 **DoD:** listening pass ✅; fallback retained ✅.
 
-## Sprint 6 — HDR / multi-monitor overlay fallback (Tier 2)
+## Sprint 6 — HDR / multi-monitor overlay fallback (Tier 2) ✅ (single-monitor verified)
 
 **Goal:** Dimming when gamma is locked (HDR / ACM / Optimus), and below driver gamma floors (dev machine rejects linear ramps <0.50 scale — Sprint 1 / ADR-007; partial Tier 1 range accepted by owner, so this sprint is re-evaluated/descope-able at its planning if HDR testing shows gamma works acceptably).
 
 **In scope**
-- Detect `SetDeviceGammaRamp` failure / HDR active (`DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO`) → per-monitor borderless `WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` topmost overlay, alpha via `SetLayeredWindowAttributes`.
-- Multi-monitor enumeration (`EnumDisplayDevicesW`/`MONITORINFOEXW`), per-monitor state.
-- Overlay cleanup on exit/reset (no leftover black windows).
+- [x] Per-monitor failure-driven fallback (no separate DisplayConfig HDR query — gamma rejection is the operative trigger, ADR-015): target ramp → floor ramp (0.50) + overlay → previous gamma + overlay alone. Overlay: borderless `WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST` black window, alpha via `SetLayeredWindowAttributes` (`src/overlay.rs`).
+- [x] Multi-monitor architecture: `EnumDisplayDevicesW` + `EnumDisplayMonitors`/`MONITORINFOEXW` rects, per-monitor gamma/overlay state, snapshot rollback on partial failure. (Owner has one display — multi-monitor hardware test deferred to Sprint 8.)
+- [x] Overlay cleanup on panic-reset (alpha 0 → destroyed), clean exit and `Drop` via `restore_originals` (no leftover black windows); pure fallback/alpha math unit-tested (27 tests).
 
-**DoD:** HDR-on manual check dims via overlay; clicks pass through; fullscreen game check documented.
+**DoD:** single-monitor visual pass ✅ — dimmed through the old 65% gamma stop to a near-black 15% floor (overlay-assisted below 65%), panic reset restored instantly (`gamma_ok=true`), exit left screen normal (`gamma restored on exit: true`). HDR-on toggle and multi-monitor rows remain honestly untested (Sprint 8).
 
 ## Sprint 7 — Tray icon + OSD HUD
 

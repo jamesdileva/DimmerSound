@@ -26,8 +26,9 @@ Unit-testable logic (add tests with the code, Sprint 1+):
 - [x] SDR (Sprint 1, dev machine): `Alt+↓` dims 100→65% applied; below that the driver rejects ramps <0.50× scale (ADR-007) and the app holds/reports the last applied % (65%). The 15% code floor is clamp-enforced + unit-tested; treat driver floor as machine-specific.
 - [x] `Ctrl+Alt+Home` after dimming restores 100% (`gamma_ok=true`) + native volume 100% (`ok=true`) — Sprint 1 driven test.
 - [x] Clean exit (`Ctrl+Alt+Q`, Sprint 1) restores original gamma (`gamma restored: true`); `Drop` path also runs on unwind.
-- [ ] HDR on: gamma path fails → overlay dims instead; clicks/scroll pass through; no focus theft.
-- [ ] Multi-monitor: all monitors dim; overlay (if used) sized per-monitor, no stray windows on Alt+Tab.
+- [x] Below driver gamma floor (Sprint 6, owner visual): Alt+Down dims through 65% to a near-black 15% via floor-gamma + overlay; panic reset from dimmed state restores instantly (`gamma_ok=true`); clean exit destroys overlays + restores gamma (`gamma restored: true`).
+- [ ] HDR on: gamma path fails → overlay dims instead; clicks/scroll pass through; no focus theft. (Not toggled in Sprint 6 — same fallback path as driver-floor, exercised above; do at Sprint 8.)
+- [ ] Multi-monitor: all monitors dim; overlay (if used) sized per-monitor, no stray windows on Alt+Tab. (Architecture implemented Sprint 6; single-display machine — hardware pass deferred.)
 - [ ] Fullscreen game/DirectX: dimming visible (Tier 1) or documented limitation (Tier 2).
 
 ### Audio

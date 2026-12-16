@@ -1,4 +1,4 @@
-//! Screen dimmer engine (Sprint 1: Tier 1 GPU gamma ramp).
+//! Screen dimmer engine (Sprint 1 Tier 1 gamma + Sprint 6 Tier 2 overlay).
 //!
 //! Pure logic (`clamp_brightness`, `brightness_scale`, `build_gamma_ramp`,
 //! `step_brightness`) is unit-tested and touches no Win32 state. The
@@ -13,10 +13,13 @@
 
 use std::collections::HashMap;
 
+use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Gdi::{
     CreateDCW, DeleteDC, EnumDisplayDevicesW, DISPLAY_DEVICEW, HDC,
 };
 use windows::Win32::UI::ColorSystem::{GetDeviceGammaRamp, SetDeviceGammaRamp};
+
+use crate::overlay::{self, OverlayWindow};
 
 /// Hard floor: never dim below this (pitch-black lockout prevention).
 pub const MIN_BRIGHTNESS_PCT: u32 = 15;
@@ -25,6 +28,10 @@ pub const MAX_BRIGHTNESS_PCT: u32 = 100;
 pub const BRIGHTNESS_STEP_PCT: u32 = 5;
 /// Exponential curve exponent (ADR-006; feels finer at the low end).
 pub const BRIGHTNESS_CURVE_EXPONENT: f32 = 1.6;
+/// Gamma scale tried when the target ramp is rejected (ADR-007: the dev
+/// driver rejects linear ramps below 0.50; other drivers may accept less —
+/// the target is always tried first, this is only the fallback gamma).
+pub const GAMMA_FLOOR_SCALE: f32 = 0.5;
 
 /// Win32 gamma ramp: 3 channels × 256 `u16` entries, contiguous in memory.
 pub type GammaRamp = [[u16; 256]; 3];
@@ -46,6 +53,34 @@ pub fn brightness_scale(pct: u32) -> f32 {
 pub fn step_brightness(current_pct: u32, delta_pct: i32) -> u32 {
     let next = clamp_brightness(current_pct) as i32 + delta_pct;
     next.clamp(MIN_BRIGHTNESS_PCT as i32, MAX_BRIGHTNESS_PCT as i32) as u32
+}
+
+/// Gamma scale to try when the target ramp is rejected: the target itself
+/// clamped up to the driver-floor guess (overlay covers the rest).
+pub fn fallback_gamma_scale(target_scale: f32) -> f32 {
+    if target_scale.is_finite() {
+        target_scale.clamp(GAMMA_FLOOR_SCALE, 1.0)
+    } else {
+        1.0
+    }
+}
+
+/// Black-overlay alpha (0..=255) so that `gamma_scale` combined with the
+/// overlay factor `(1 - alpha/255)` equals `target_scale` perceptually.
+pub fn overlay_alpha_for(target_scale: f32, gamma_scale: f32) -> u8 {
+    if !gamma_scale.is_finite() || gamma_scale <= 0.0 {
+        return 255;
+    }
+    if !target_scale.is_finite() {
+        return 255;
+    }
+    let factor = (target_scale / gamma_scale).clamp(0.0, 1.0);
+    ((1.0 - factor) * 255.0).round() as u8
+}
+
+/// Perceived luminance scale from gamma scale × overlay factor.
+pub fn achieved_scale(gamma_scale: f32, overlay_alpha: u8) -> f32 {
+    gamma_scale * (1.0 - f32::from(overlay_alpha) / 255.0)
 }
 
 /// Build a gamma ramp scaling the identity ramp by `scale` (clamped to
@@ -77,14 +112,34 @@ fn device_name(device: &DISPLAY_DEVICEW) -> String {
     String::from_utf16_lossy(&device.DeviceName[..end])
 }
 
-/// GPU gamma dimmer. Owns no OS resources beyond what it transiently creates
-/// per call (device contexts are created and deleted inside each call), so
-/// `Drop` only has to restore ramps — there is no handle to leak.
+/// Per-monitor applied state (Sprint 6): last successful gamma scale and
+/// overlay window/alpha. Snapshot-able for rollback on partial failure.
+struct MonitorState {
+    gamma_scale: f32,
+    overlay: Option<OverlayWindow>,
+    overlay_alpha: Option<u8>,
+}
+
+impl MonitorState {
+    fn new() -> Self {
+        Self {
+            gamma_scale: 1.0,
+            overlay: None,
+            overlay_alpha: None,
+        }
+    }
+}
+
+/// GPU gamma dimmer with Tier 2 overlay fallback. Device contexts are
+/// transient per call; overlay windows are owned in `monitors` and are
+/// destroyed on restore (`Drop` goes through `restore_originals`).
 pub struct GammaDimmer {
     current_pct: u32,
     /// Ramps captured before this process first modified each monitor.
     original_ramps: HashMap<String, GammaRamp>,
-    /// Active monitors seen on the most recent `apply_ramp` (diagnostics).
+    /// Applied per-monitor state, keyed by device name.
+    monitors: HashMap<String, MonitorState>,
+    /// Active monitors seen on the most recent application (diagnostics).
     last_monitor_count: usize,
     /// Last Win32 error from a failed DC creation / ramp set (diagnostics).
     last_error: Option<windows::core::Error>,
@@ -101,6 +156,7 @@ impl GammaDimmer {
         Self {
             current_pct: MAX_BRIGHTNESS_PCT,
             original_ramps: HashMap::new(),
+            monitors: HashMap::new(),
             last_monitor_count: 0,
             last_error: None,
         }
@@ -120,22 +176,204 @@ impl GammaDimmer {
         self.last_error.as_ref()
     }
 
-    /// Set brightness (clamped to 15..=100). Returns `true` if at least one
-    /// active monitor accepted the ramp. On total rejection (gamma locked,
-    /// e.g. HDR, or a driver floor — see ADR-007) `current_pct` stays at the
-    /// last *applied* value so state never claims dimming that did not
-    /// happen; the next hotkey press simply retries from there. The Tier 2
-    /// overlay fallback for locked/full-range dimming arrives in Sprint 6.
+    /// Set brightness (clamped to 15..=100) on every active monitor.
+    ///
+    /// Per monitor: try the exact target gamma ramp; if rejected (driver
+    /// floor ADR-007 / HDR lock), try the floor gamma scale and cover the
+    /// remainder with the Tier 2 overlay; if gamma fails entirely, keep the
+    /// monitor's previous gamma scale and cover with overlay alone.
+    /// Returns `true` only if every active monitor *achieves* the target
+    /// (perceptually, within tolerance). On any failure the previous
+    /// applied state is rolled back, so `current_pct` never claims
+    /// dimming that did not happen (Sprint 1 semantics preserved).
     pub fn set_brightness(&mut self, pct: u32) -> bool {
         let previous_pct = self.current_pct;
         let clamped = clamp_brightness(pct);
-        self.current_pct = clamped;
-        let ramp = build_gamma_ramp(brightness_scale(clamped));
-        if self.apply_ramp(&ramp, true) {
+        let target_scale = brightness_scale(clamped);
+        let target_ramp = build_gamma_ramp(target_scale);
+        let fallback_scale = fallback_gamma_scale(target_scale);
+        let fallback_ramp = build_gamma_ramp(fallback_scale);
+
+        // Snapshot for rollback: (gamma_scale, overlay_alpha) per monitor.
+        let snapshot: HashMap<String, (f32, Option<u8>)> = self
+            .monitors
+            .iter()
+            .map(|(name, s)| (name.clone(), (s.gamma_scale, s.overlay_alpha)))
+            .collect();
+        let rects: HashMap<String, RECT> = overlay::monitor_rects().into_iter().collect();
+
+        self.last_monitor_count = 0;
+        self.last_error = None;
+        let mut any_active = false;
+        let mut all_achieved = true;
+        let mut dev_idx: u32 = 0;
+        loop {
+            let mut device = DISPLAY_DEVICEW {
+                cb: std::mem::size_of::<DISPLAY_DEVICEW>() as u32,
+                ..Default::default()
+            };
+            // SAFETY: `device` is a live, zero-initialised struct with `cb`
+            // set; Windows writes the fixed-size name/string arrays in place.
+            let found = unsafe {
+                EnumDisplayDevicesW(windows::core::PCWSTR::null(), dev_idx, &mut device, 0)
+                    .as_bool()
+            };
+            if !found {
+                break;
+            }
+            dev_idx += 1;
+            if device.StateFlags.0 & 0x1 == 0 {
+                continue;
+            }
+            any_active = true;
+            self.last_monitor_count += 1;
+            let name = device_name(&device);
+            let rect = rects.get(&name).copied();
+            let prev_gamma = snapshot.get(&name).map(|s| s.0).unwrap_or(1.0);
+
+            // Gamma attempts for this monitor (target, then floor).
+            let mut gamma_scale = prev_gamma;
+            // SAFETY: `device.DeviceName` is a NUL-terminated fixed array in
+            // `device`, which outlives this iteration; the DC is created
+            // and deleted within it; ramps are live buffers during calls.
+            unsafe {
+                let hdc: HDC = CreateDCW(
+                    windows::core::PCWSTR(device.DeviceName.as_ptr()),
+                    windows::core::PCWSTR::null(),
+                    windows::core::PCWSTR::null(),
+                    None,
+                );
+                if hdc.is_invalid() {
+                    self.last_error = Some(windows::core::Error::from_thread());
+                } else {
+                    if !self.original_ramps.contains_key(&name) {
+                        let mut original = [[0u16; 256]; 3];
+                        let captured = GetDeviceGammaRamp(
+                            hdc,
+                            original.as_mut_ptr().cast::<std::ffi::c_void>(),
+                        )
+                        .as_bool();
+                        self.original_ramps.insert(
+                            name.clone(),
+                            if captured { original } else { identity_ramp() },
+                        );
+                    }
+                    if SetDeviceGammaRamp(hdc, target_ramp.as_ptr().cast::<std::ffi::c_void>())
+                        .as_bool()
+                    {
+                        gamma_scale = target_scale;
+                    } else {
+                        self.last_error = Some(windows::core::Error::from_thread());
+                        if SetDeviceGammaRamp(
+                            hdc,
+                            fallback_ramp.as_ptr().cast::<std::ffi::c_void>(),
+                        )
+                        .as_bool()
+                        {
+                            gamma_scale = fallback_scale;
+                        } else {
+                            self.last_error = Some(windows::core::Error::from_thread());
+                        }
+                    }
+                    let _ = DeleteDC(hdc);
+                }
+            }
+
+            let desired_alpha = overlay_alpha_for(target_scale, gamma_scale);
+            let overlay_ok = self.apply_overlay(&name, rect, desired_alpha);
+            let effective_alpha = if overlay_ok { desired_alpha } else { 0 };
+            let achieved = achieved_scale(gamma_scale, effective_alpha);
+            if !overlay_ok && desired_alpha > 0 {
+                all_achieved = false;
+            }
+            if (achieved - target_scale).abs() > 0.02 {
+                all_achieved = false;
+            }
+            let state = self
+                .monitors
+                .entry(name.clone())
+                .or_insert_with(MonitorState::new);
+            state.gamma_scale = gamma_scale;
+            if overlay_ok {
+                if desired_alpha == 0 {
+                    state.overlay_alpha = None;
+                } else {
+                    state.overlay_alpha = Some(desired_alpha);
+                }
+            }
+        }
+
+        if any_active && all_achieved {
+            self.current_pct = clamped;
             true
         } else {
+            self.rollback(&snapshot, &rects);
             self.current_pct = previous_pct;
             false
+        }
+    }
+
+    /// Make one monitor's overlay match `alpha` (0 destroys/hides it).
+    fn apply_overlay(&mut self, name: &str, rect: Option<RECT>, alpha: u8) -> bool {
+        if alpha == 0 {
+            if let Some(state) = self.monitors.get_mut(name) {
+                if let Some(mut overlay) = state.overlay.take() {
+                    overlay.destroy();
+                }
+                state.overlay_alpha = None;
+            }
+            return true;
+        }
+        let Some(rect) = rect else {
+            return false;
+        };
+        let state = self
+            .monitors
+            .entry(name.to_string())
+            .or_insert_with(MonitorState::new);
+        if let Some(overlay) = state.overlay.as_mut() {
+            return overlay.set_alpha(alpha);
+        }
+        match OverlayWindow::create(name, &rect, alpha) {
+            Ok(window) => {
+                state.overlay = Some(window);
+                true
+            }
+            Err(e) => {
+                println!("overlay: create failed for '{name}': {e}");
+                false
+            }
+        }
+    }
+
+    /// Best-effort restore of the snapshot taken at `set_brightness` entry.
+    fn rollback(
+        &mut self,
+        snapshot: &HashMap<String, (f32, Option<u8>)>,
+        rects: &HashMap<String, RECT>,
+    ) {
+        // Phase 1: tear down every overlay created/updated by the attempt.
+        for state in self.monitors.values_mut() {
+            if let Some(mut overlay) = state.overlay.take() {
+                overlay.destroy();
+            }
+            state.overlay_alpha = None;
+        }
+        // Phase 2: gamma back to snapshot scales (identity for new monitors).
+        for (name, state) in self.monitors.iter_mut() {
+            let scale = snapshot.get(name).map(|s| s.0).unwrap_or(1.0);
+            let ramp = build_gamma_ramp(scale);
+            let _ = apply_ramp_to_device(name, &ramp);
+            state.gamma_scale = scale;
+        }
+        // Phase 3: recreate snapshot overlays.
+        let overlays: Vec<(String, u8)> = snapshot
+            .iter()
+            .filter_map(|(name, (_, alpha))| alpha.map(|a| (name.clone(), a)))
+            .filter(|(_, a)| *a > 0)
+            .collect();
+        for (name, alpha) in overlays {
+            let _ = self.apply_overlay(&name, rects.get(&name).copied(), alpha);
         }
     }
 
@@ -154,6 +392,14 @@ impl GammaDimmer {
     /// Restore the ramps captured before this process first modified each
     /// monitor. No-op (returns `true`) if nothing was ever modified.
     pub fn restore_originals(&mut self) -> bool {
+        // Overlays come down first (they are not part of the ramp restore).
+        for state in self.monitors.values_mut() {
+            if let Some(mut overlay) = state.overlay.take() {
+                overlay.destroy();
+            }
+            state.overlay_alpha = None;
+            state.gamma_scale = 1.0;
+        }
         if self.original_ramps.is_empty() {
             return true;
         }
@@ -170,74 +416,6 @@ impl GammaDimmer {
             self.current_pct = MAX_BRIGHTNESS_PCT;
         }
         any
-    }
-
-    /// Apply `ramp` to every active monitor, optionally capturing each
-    /// monitor's current ramp first (only the first time per monitor).
-    fn apply_ramp(&mut self, ramp: &GammaRamp, capture_originals: bool) -> bool {
-        let mut any_success = false;
-        self.last_monitor_count = 0;
-        self.last_error = None;
-        let mut dev_idx: u32 = 0;
-        loop {
-            let mut device = DISPLAY_DEVICEW {
-                cb: std::mem::size_of::<DISPLAY_DEVICEW>() as u32,
-                ..Default::default()
-            };
-            // SAFETY: `device` is a live, zero-initialised struct with `cb`
-            // set; Windows writes the fixed-size name/string arrays in place.
-            let found = unsafe {
-                EnumDisplayDevicesW(windows::core::PCWSTR::null(), dev_idx, &mut device, 0)
-                    .as_bool()
-            };
-            if !found {
-                break;
-            }
-            dev_idx += 1;
-
-            // Only active desktop monitors (DISPLAY_DEVICE_ACTIVE = 0x1).
-            if device.StateFlags.0 & 0x1 == 0 {
-                continue;
-            }
-            let name = device_name(&device);
-            self.last_monitor_count += 1;
-
-            // SAFETY: `device.DeviceName` is a NUL-terminated fixed array in
-            // `device`, which outlives this call. The DC is created and
-            // deleted within this iteration; `ramp` points at a live
-            // 3x256 u16 buffer for the duration of the call.
-            unsafe {
-                let hdc: HDC = CreateDCW(
-                    windows::core::PCWSTR(device.DeviceName.as_ptr()),
-                    windows::core::PCWSTR::null(),
-                    windows::core::PCWSTR::null(),
-                    None,
-                );
-                if hdc.is_invalid() {
-                    self.last_error = Some(windows::core::Error::from_thread());
-                    continue;
-                }
-                if capture_originals && !self.original_ramps.contains_key(&name) {
-                    let mut original = [[0u16; 256]; 3];
-                    let captured =
-                        GetDeviceGammaRamp(hdc, original.as_mut_ptr().cast::<std::ffi::c_void>())
-                            .as_bool();
-                    // If the current ramp cannot be read, identity is the
-                    // only sane baseline to restore to.
-                    self.original_ramps.insert(
-                        name.clone(),
-                        if captured { original } else { identity_ramp() },
-                    );
-                }
-                if SetDeviceGammaRamp(hdc, ramp.as_ptr().cast::<std::ffi::c_void>()).as_bool() {
-                    any_success = true;
-                } else {
-                    self.last_error = Some(windows::core::Error::from_thread());
-                }
-                let _ = DeleteDC(hdc);
-            }
-        }
-        any_success
     }
 }
 
@@ -356,6 +534,38 @@ mod tests {
         assert!((ramp[0][255] as i32 - expected_top as i32).abs() <= 1);
         assert!(ramp[0].windows(2).all(|w| w[0] <= w[1]));
         assert!(ramp[0][255] > 0, "floor must not be pitch black");
+    }
+
+    #[test]
+    fn fallback_gamma_scale_floors_at_driver_floor() {
+        assert_eq!(fallback_gamma_scale(0.048), GAMMA_FLOOR_SCALE);
+        assert_eq!(fallback_gamma_scale(0.8), 0.8);
+        assert_eq!(fallback_gamma_scale(1.0), 1.0);
+        assert_eq!(fallback_gamma_scale(f32::NAN), 1.0);
+    }
+
+    #[test]
+    fn overlay_alpha_combines_to_target() {
+        // At the 15% slider floor: gamma floor 0.5 + overlay -> ~0.048.
+        let target = brightness_scale(MIN_BRIGHTNESS_PCT);
+        let alpha = overlay_alpha_for(target, GAMMA_FLOOR_SCALE);
+        assert!((achieved_scale(GAMMA_FLOOR_SCALE, alpha) - target).abs() < 0.01);
+        assert_eq!(overlay_alpha_for(1.0, 1.0), 0);
+        assert_eq!(overlay_alpha_for(0.5, 0.5), 0);
+        assert_eq!(overlay_alpha_for(0.0, 1.0), 255);
+        assert_eq!(overlay_alpha_for(0.25, 1.0), 191);
+        assert_eq!(
+            overlay_alpha_for(0.5, 0.0),
+            255,
+            "no gamma -> full black overlay"
+        );
+    }
+
+    #[test]
+    fn achieved_scale_multiplies_factors() {
+        assert!((achieved_scale(1.0, 0) - 1.0).abs() < 1e-6);
+        assert!((achieved_scale(0.5, 255) - 0.0).abs() < 1e-6);
+        assert!((achieved_scale(0.5, 128) - 0.249).abs() < 0.002);
     }
 
     #[test]

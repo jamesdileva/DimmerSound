@@ -7,7 +7,7 @@ A single portable Windows `.exe` that brings two Linux-style features to Windows
 
 Portable single `.exe` for DimmerSound itself (no installer, no admin). The 101–200% boost route additionally needs VB-Audio Virtual Cable, installed separately by you — it is **not bundled** (proprietary signed driver, own licence; see ADR-011).
 
-> **Status: Sprint 5b complete.** Dimming, native volume, config, VB-Cable boost to 200% (Sprints 1–4), and process-loopback boost (duck-and-compensate, real-content listening passed to 200%, ADR-014) shipped. Next: Sprint 6 (HDR overlay). Plan: [`docs/sprint-roadmap.md`](docs/sprint-roadmap.md). Original design/blueprint: [`architecture.md`](architecture.md).
+> **Status: Sprint 6 complete.** Dimming to the full 15–100% range (gamma + click-through overlay below driver/HDR gamma floors), native volume, config, and boost to 200% via VB-Cable or process-loopback (Sprints 1–5b). Next: Sprint 7 (tray + OSD). Plan: [`docs/sprint-roadmap.md`](docs/sprint-roadmap.md). Original design/blueprint: [`architecture.md`](architecture.md).
 
 ## Planned usage (once built)
 

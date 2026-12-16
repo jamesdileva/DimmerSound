@@ -7,14 +7,14 @@ Source of truth for *what* the product must do. Technical *how* lives in
 
 | ID | Requirement | Sprint |
 |---|---|---|
-| FR-1 | Brightness adjustable 15%–100% (hard floor 15%, never 0%) below hardware backlight minimum via GPU gamma ramp (SDR). Note ADR-007: some drivers reject linear ramps <0.50× scale — effective Tier 1 floor there is higher (dev machine: ~65% slider); FR-8 completes the range | 1 |
+| FR-1 | Brightness adjustable 15%–100% (hard floor 15%, never 0%) below hardware backlight minimum via GPU gamma ramp (SDR), completed below driver gamma floors by the FR-8 overlay (ADR-007/015) | 1, 6 |
 | FR-2 | Brightness above floor dims smoothly (exponential curve) | 1 |
 | FR-3 | `Ctrl+Alt+Home` emergency reset restores 100% brightness and ≤100% volume, unconditionally | 1 |
 | FR-4 | Volume 0%–100% delegated to native endpoint (`IAudioEndpointVolume`), 0% idle CPU | 2 |
 | FR-5 | Volume 101%–200% via software PCM gain (1.01–2.00×) + soft limiter, hardware pinned at 100% | 4 |
 | FR-6 | Primary audio routing: VB-Audio Cable capture → physical device render (boost isolation by routing; swapped ahead of Process Loopback by ADR-010) | 4 |
 | FR-7 | Process Loopback routing (zero external drivers): implemented Sprint 5b (duck-and-compensate). Real-content listening pass to 200% (engagement blip at 100→105 noted); opt-in via `routing_mode`, VB-Cable (FR-6, default) retained as fallback (ADR-014) | 5b ✅ |
-| FR-8 | Dimming still works when gamma is locked (HDR/ACM) or driver-floored (<0.50×, ADR-007): click-through layered overlay. Re-evaluate scope at Sprint 6 planning | 6 |
+| FR-8 | Dimming still works when gamma is locked (HDR/ACM) or driver-floored (<0.50×, ADR-007): click-through layered overlay (Sprint 6; driver-floor path verified single-monitor, HDR-on/multi-monitor hardware rows deferred to Sprint 8) | 6 |
 | FR-9 | Settings persist in `config.toml` (brightness, volume, routing mode, hotkeys) | 2 |
 | FR-10 | Single instance: second launch does not spawn a competing controller | 2 |
 | FR-11 | Tray icon + fading OSD HUD; OSD warns visually above 100% volume | 7 |
