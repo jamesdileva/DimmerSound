@@ -8,9 +8,14 @@
 //! hotkey/gamma/volume results are observable during manual testing. The
 //! switch to subsystem=windows lands with the tray icon in Sprint 7.
 
+/// Alias so `#[windows::core::implement]` generated code can resolve
+/// `windows_core::` paths from the crate root (spike completion handler).
+pub use windows::core as windows_core;
+
 mod audio;
 mod config;
 mod dimmer;
+mod spike_loopback;
 
 use std::path::Path;
 
@@ -180,6 +185,13 @@ fn apply_native_volume(current_pct: u32, next_pct: u32) -> u32 {
 }
 
 fn main() {
+    // Sprint 3 spike harness (branch `spike/process-loopback`): runs before
+    // the single-instance mutex/COM/config — it is a standalone diagnostic.
+    let all_args: Vec<String> = std::env::args().collect();
+    if all_args.get(1).map(String::as_str) == Some("--loopback-spike") {
+        std::process::exit(spike_loopback::run(&all_args));
+    }
+
     match std::env::args().nth(1).as_deref() {
         Some("--version") | Some("-V") => {
             println!("DimmerSound {}", env!("CARGO_PKG_VERSION"));
