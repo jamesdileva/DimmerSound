@@ -85,3 +85,13 @@ Newest at the bottom. Include: date, sprint, scope delivered, how verified, comm
 - **Verified:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (24 passed), `cargo build --release` (exe 297,472 B); real-content driven test + log evidence above; owner listening verdicts at each phase.
 - **Commit:** `1cd48540cfa01d4d52c0d0d6bf12c61170b3e688` — `feat(sprint-5b): process-loopback boost mode (duck-and-compensate, ramped engagement, exact restore)`
 - **Next:** Sprint 6 — HDR/multi-monitor overlay fallback (Tier 2), scoped at planning against ADR-007's accepted partial gamma range.
+
+---
+
+## Sprint 6 — Tier 2 overlay fallback (per-monitor)
+- **Date:** 2026-12-15
+- **Scope:** `src/overlay.rs` — layered click-through black overlay windows (class registration, create/set-alpha/destroy, monitor rects via EnumDisplayMonitors). `src/dimmer.rs` — per-monitor state with fallback chain (target gamma → 0.50 floor gamma + overlay → previous gamma + overlay), pure `fallback_gamma_scale`/`overlay_alpha_for`/`achieved_scale`, snapshot rollback on partial failure, overlays destroyed on restore/reset/exit/Drop. No separate HDR DisplayConfig query (failure-driven trigger, ADR-015). 27 unit tests.
+- **Verified:** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (27 passed), `cargo build --release` (exe 313,344 B). Owner visual test (physical keypresses; synthetic keys still unreliable this session): Alt+Down dimmed through the old 65% gamma stop to a near-black 15% floor ("basically black out the whole screen"), manually restored; final sequence dim→60% (overlay-assisted success in log), panic reset (`gamma_ok=true`), dim→90%, clean exit (`gamma restored on exit: true`, config saved, process gone). Earlier same-session volume confusion (Ctrl+Alt+Up in VB mode with direct-to-headphones music = silent capture) explained in-test; not a dimming defect.
+- **Honestly deferred:** HDR-on toggle not exercised (same fallback path as driver-floor, Sprint 8 row); multi-monitor implemented (enumeration + per-monitor state) but owner has one display — hardware pass deferred; monitor hotplug/resolution-change repositioning is Sprint 8 hardening.
+- **Commit:** `da34dbca7649a529f2761c93f87ba9d5141c4a42` — `feat(sprint-6): Tier 2 click-through overlay fallback completes dimming range per-monitor`
+- **Next:** Sprint 7 — tray icon + fading OSD HUD; switch to `windows_subsystem`.
